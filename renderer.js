@@ -1955,9 +1955,22 @@ function startCircleToSearch() {
 }
 
 function injectAdBlockerIntoWebview(wv) {
+  // Keep ad bait elements non-zero/non-display:none so anti-adblock height/style detectors pass,
+  // while hiding them off-screen and collapsing nested ad iframes.
   wv.insertCSS(`
     ins.adsbygoogle,
-    .adsbygoogle,
+    .adsbygoogle {
+      opacity: 0 !important;
+      pointer-events: none !important;
+      position: fixed !important;
+      left: -9999px !important;
+      top: -9999px !important;
+      width: 1px !important;
+      height: 1px !important;
+      overflow: hidden !important;
+    }
+    ins.adsbygoogle iframe,
+    .adsbygoogle iframe,
     [id^="google_ads_"],
     [id^="div-gpt-ad"],
     [data-ad-slot],
@@ -1989,10 +2002,15 @@ function injectAdBlockerIntoWebview(wv) {
       if (cos?.styles) {
         wv.insertCSS(cos.styles).catch(() => {});
       }
+      if (Array.isArray(cos?.scripts)) {
+        for (const s of cos.scripts) {
+          wv.executeJavaScript(s).catch(() => {});
+        }
+      }
     }).catch(() => {});
   }
 
-  // Block in-page push prompts, popunder window.open traps, and floating scam/promo popup cards
+  // Block in-page push prompts, popunder traps, floating scam/promo cards, and anti-adblock modals
   wv.executeJavaScript(`
     (() => {
       if (!window.__arcPopupGuard) {
@@ -2014,6 +2032,7 @@ function injectAdBlockerIntoWebview(wv) {
         } catch {}
 
         const AD_TEXT_RE = /\\b(free vpn|download now and browse privately|your (pc|computer|device|system) is|allow notifications|click allow to|update your browser|flash player is out|sponsored ad)\\b/i;
+        const ANTI_ADBLOCK_RE = /(\\bad\\s*blocker?\\b.*\\b(detected|disable|turn off|pause|whitelist|support us)\\b|\\b(disable|turn off|pause|whitelist)\\b.*\\bad\\s*blocker?\\b|\\busing an ad\\s*blocker\\b|\\badblock detected\\b)/i;
         const AD_SRC_RE = /(doubleclick|googlesyndication|adservice|adsterra|propeller|monetag|hilltop|admaven|richpush|richads|evadav|galaksion|clickadu|exoclick|tsyndicate|realsrv|trafficstars|popads|popcash|a-ads|inpagepush|popunder)/i;
 
         const cleanPopups = () => {
@@ -2044,13 +2063,23 @@ function injectAdBlockerIntoWebview(wv) {
             const st = getComputedStyle(el);
             if (st.position !== 'fixed') return;
             const z = parseInt(st.zIndex, 10) || 0;
-            if (z < 999) return;
+            if (z < 50) return;
             const r = el.getBoundingClientRect();
             if (r.width <= 0 || r.height <= 0) return;
-            if (r.width > vw * 0.65 && r.height > vh * 0.65) return;
 
             const txt = ((el.textContent || '') + ' ' + (el.shadowRoot ? el.shadowRoot.textContent || '' : '')).trim();
-            if (AD_TEXT_RE.test(txt)) {
+            if (ANTI_ADBLOCK_RE.test(txt)) {
+              el.style.setProperty('display', 'none', 'important');
+              if (document.body && getComputedStyle(document.body).overflow === 'hidden') {
+                document.body.style.setProperty('overflow', 'auto', 'important');
+              }
+              if (document.documentElement && getComputedStyle(document.documentElement).overflow === 'hidden') {
+                document.documentElement.style.setProperty('overflow', 'auto', 'important');
+              }
+              return;
+            }
+
+            if (z >= 999 && !(r.width > vw * 0.65 && r.height > vh * 0.65) && AD_TEXT_RE.test(txt)) {
               el.style.setProperty('display', 'none', 'important');
             }
           });

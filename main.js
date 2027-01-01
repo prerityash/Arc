@@ -323,28 +323,45 @@ const AD_BLOCK_PATTERNS = [
   '/popunder'
 ];
 
+const TRANSPARENT_GIF_URL = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+const NOOP_JS_URL = 'data:application/javascript;base64,' + Buffer.from('(function(){window.canRunAds=true;})();').toString('base64');
+const ADSBYGOOGLE_JS_URL = 'data:application/javascript;base64,' + Buffer.from('window.adsbygoogle=window.adsbygoogle||[];window.adsbygoogle.loaded=true;window.adsbygoogle.push=window.adsbygoogle.push||function(){};').toString('base64');
+
 function matchAdRequest(url, sourceUrl = '', resourceType = 'other') {
   const lower = (url || '').toLowerCase();
+  const mappedType = mapElectronResourceType(resourceType);
+  let blocked = false;
+  let redirectURL = '';
+
   if (adBlockerEngine) {
     try {
       const req = Request.fromRawDetails({
         url,
         sourceUrl: sourceUrl || '',
-        type: mapElectronResourceType(resourceType)
+        type: mappedType
       });
       const res = adBlockerEngine.match(req);
       if (res.redirect && res.redirect.dataUrl) {
-        return { blocked: true, redirectURL: res.redirect.dataUrl };
-      }
-      if (res.match) {
-        return { blocked: true };
+        blocked = true;
+        redirectURL = res.redirect.dataUrl;
+      } else if (res.match) {
+        blocked = true;
       }
     } catch {}
   }
-  if (AD_BLOCK_PATTERNS.some(pat => lower.includes(pat))) {
-    return { blocked: true };
+  if (!blocked && AD_BLOCK_PATTERNS.some(pat => lower.includes(pat))) {
+    blocked = true;
   }
-  return { blocked: false };
+
+  if (blocked && !redirectURL) {
+    if (mappedType === 'script') {
+      redirectURL = lower.includes('adsbygoogle') ? ADSBYGOOGLE_JS_URL : NOOP_JS_URL;
+    } else if (mappedType === 'image') {
+      redirectURL = TRANSPARENT_GIF_URL;
+    }
+  }
+
+  return { blocked, redirectURL };
 }
 
 function checkPortOpen(host, port, timeoutMs = 800) {
@@ -525,11 +542,27 @@ function setAdBlockForPartition(partition, enabled) {
   const isEnabled = Boolean(enabled);
   adBlockPartitions.set(partition, isEnabled);
   const ses = session.fromPartition(partition);
+  const preloadId = 'arc-adblock-preload';
   if (isEnabled) {
     adBlockSessions.add(ses);
     initAdBlockerEngine();
+    try {
+      const existing = typeof ses.getPreloadScripts === 'function' ? ses.getPreloadScripts() : [];
+      if (!existing.some(p => p.id === preloadId) && typeof ses.registerPreloadScript === 'function') {
+        ses.registerPreloadScript({
+          id: preloadId,
+          type: 'frame',
+          filePath: path.join(__dirname, 'adblock-preload.js')
+        });
+      }
+    } catch {}
   } else {
     adBlockSessions.delete(ses);
+    try {
+      if (typeof ses.unregisterPreloadScript === 'function') {
+        ses.unregisterPreloadScript(preloadId);
+      }
+    } catch {}
   }
   if (ses.__arcAdBlockHooked) return;
   ses.__arcAdBlockHooked = true;
@@ -757,7 +790,7 @@ app.whenReady().then(async () => {
   });
   ipcMain.handle('get-adblock-cosmetics', (_event, pageUrl) => {
     if (!adBlockerEngine || !pageUrl || !/^https?:/i.test(pageUrl)) {
-      return { styles: '' };
+      return { styles: '', scripts: [] };
     }
     try {
       const parsed = parseDomain(pageUrl);
@@ -765,12 +798,31 @@ app.whenReady().then(async () => {
         url: pageUrl,
         hostname: parsed.hostname || '',
         domain: parsed.domain || '',
-        getInjectionRules: false,
+        getInjectionRules: true,
         getExtendedRules: true
       });
-      return { styles: cos.styles || '' };
+      return { styles: cos.styles || '', scripts: cos.scripts || [] };
     } catch {
-      return { styles: '' };
+      return { styles: '', scripts: [] };
+    }
+  });
+  ipcMain.on('get-adblock-cosmetics-sync', (event, pageUrl) => {
+    if (!adBlockerEngine || !pageUrl || !/^https?:/i.test(pageUrl)) {
+      event.returnValue = { styles: '', scripts: [] };
+      return;
+    }
+    try {
+      const parsed = parseDomain(pageUrl);
+      const cos = adBlockerEngine.getCosmeticsFilters({
+        url: pageUrl,
+        hostname: parsed.hostname || '',
+        domain: parsed.domain || '',
+        getInjectionRules: true,
+        getExtendedRules: true
+      });
+      event.returnValue = { styles: cos.styles || '', scripts: cos.scripts || [] };
+    } catch {
+      event.returnValue = { styles: '', scripts: [] };
     }
   });
   ipcMain.handle('set-anonymous-proxy', async (_event, { partition, enabled, proxyRule }) => {
