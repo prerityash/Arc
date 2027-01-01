@@ -1,49 +1,48 @@
 # Arc — Unified AI Workspace
 
-A distraction-free Electron desktop workspace that brings all your AI tools, Chrome profiles, local documents, and private Tor browsing into one unified window with isolated persistent sessions.
+Arc is a distraction-free Electron desktop workspace that brings all your AI tools, browser profiles, local documents, and private Tor browsing into a single unified window with isolated persistent sessions.
+
+## Why This?
+
+Working across multiple AI accounts (such as an institutional ChatGPT account, a personal Gemini account, and a separate account for image generation) normally requires juggling multiple Chrome profiles, windows, and scattered tabs. Signing into one account often interferes with another, and switching contexts breaks focus.
+
+Arc solves this by giving each profile or purpose its own isolated session partition inside one clean workspace—keeping accounts signed in side by side, preserving every active tab and conversation across restarts, and removing traditional browser clutter.
 
 ## Features
 
-- **Isolated Chrome Profile Workspaces**: Discovers your local Chrome profiles (`Default`, `Profile 1`, etc.) and isolates each workspace's cookies and storage (`persist:arc-*`) so multiple accounts (e.g., institutional vs. personal) stay logged in simultaneously without signing each other out.
-- **Anonymous / Private Tab with Tor**: Ephemeral in-memory sessions (`arc-ephemeral-*`) opening `https://start.duckduckgo.com/` with zero saved history or cookies, optional background `tor.exe` routing (`socks5://127.0.0.1:9050`), live 3-hop circuit viewer, and one-click **New Circuit** shuffling.
-- **Full-Width Workspace & Sub-Tabs**: Collapsible/resizable left sidebar for purpose-named tabs (double-click for Rename / Icon / Delete, drag-and-drop to reorder) and a shrink-to-fit top sub-tab bar.
-- **Drag & Drop Everything**:
-  - Drop links or files onto the **left panel** to open them in a new `Default` workspace.
-  - Drop links or files onto the **right panel** to add a sub-tab in the active workspace.
-  - Drop `.ppt` / `.pptx` files to convert them automatically to PDF in the background via PowerPoint (`ppSaveAsPDF`) and view them directly inside Arc.
-  - Drag files directly onto AI chats (ChatGPT, Gemini, Claude) to upload.
-- **3D Sticky Notes per Sub-Tab**: Draggable, resizable orange 3D sticky notes scoped per sub-tab with circular checkboxes, important markers, inline editing, deletion, scroll indicators, and persistent storage across restarts.
-- **Circle to Search & Text Selection Menu**: Drag-select any region on screen to capture and auto-paste into Google Lens, or select text on web pages for instant **Search** / **Copy**.
-- **Built-in AdBlocker & Chrome Extensions**: Network-level + cosmetic ad blocking (with YouTube auto-skipper) and per-profile unpacked Chrome extension loading with popup UI support in **Settings**.
-- **Full-Screen Mode & Session Restore**: Automatic full-screen override for HTML5 full-screen apps/videos, customizable full-screen toggle, and full persistence of active workspaces, sub-tabs, navigated URLs, sidebar width, and shortcuts.
+- **Isolated Profile Sessions**: Discovers local Chrome profiles (`Default`, `Profile 1`, etc.) and isolates cookies and storage per profile (`persist:arc-*`) so multiple accounts stay logged in simultaneously without signing each other out.
+- **Purpose-Based Workspaces & Sub-Tabs**: Collapsible and resizable left sidebar with double-click Rename / Icon / Delete actions, drag-and-drop reordering, and a shrink-to-fit top sub-tab bar with per-workspace active tab memory.
+- **Anonymous Private Tab with Tor**: Ephemeral in-memory sessions (`arc-ephemeral-*`) opening DuckDuckGo with zero saved cookies or history, automated background `tor.exe` SOCKS5 routing, live 3-hop circuit inspection, and one-click circuit shuffling.
+- **Drag & Drop Workflows**: Drop links or files onto the left panel to open a new workspace, onto the right panel to add a sub-tab, or directly onto AI chats to upload; `.ppt` / `.pptx` files automatically convert to PDF in the background via PowerPoint for native viewing.
+- **3D Sticky Notes per Sub-Tab**: Draggable, resizable orange 3D sticky notes scoped to each sub-tab with circular checkboxes, importance markers, inline editing, deletion, scroll indicators, and persistent state across restarts.
+- **Circle to Search & Text Selection Actions**: Drag-select any screen region to capture and auto-paste into Google Lens, or highlight text on pages for instant **Search** or **Copy**.
+- **Built-in AdBlocker & Chrome Extensions**: Network-level and cosmetic ad blocking (with YouTube ad auto-skip) plus per-profile unpacked Chrome extension loading with popup UI support.
+- **Full-Screen Override & Session Persistence**: Full-screen view hides Arc's chrome for distraction-free work and automatically restores navigated URLs, active tabs, sticky notes, sidebar width, and preferences on reopen.
 
-## Default Keyboard Shortcuts
+## Architecture
 
-All shortcuts are customizable under **Settings → Keyboard Shortcuts**:
+Arc is built on **Electron** with strict process isolation between the main process, preload bridge, and renderer UI:
 
-| Action | Default Shortcut |
-| --- | --- |
-| Toggle Sidebar | `Ctrl+B` |
-| New Tab / Profile | `Ctrl+N` |
-| Search Screen (Google Lens) | `Ctrl+L` |
-| Open Settings | `Ctrl+S` |
-| Toggle Sticky Note | `Ctrl+M` |
-| Toggle Full Screen | `Ctrl+Shift+F` |
-| Next / Previous Tab | `Shift+ArrowDown` / `Shift+ArrowUp` |
-| Next / Previous Sub-Tab | `Shift+ArrowRight` / `Shift+ArrowLeft` |
-
-## Getting Started
-
-```powershell
-# Install dependencies
-npm install
-
-# Run in development mode
-npm start
-```
-
-### Packaging (`Arc.exe`)
-
-```powershell
-npx --yes electron-packager . Arc --platform=win32 --arch=x64 --out=dist --icon="assest/arc icon.ico" --overwrite
+```text
+Arc (Electron Desktop App)
+├── main.js (Main Process)
+│   ├── Single-instance lock & Chromium cache/lifecycle management
+│   ├── Chrome profile & extension scanner (%LOCALAPPDATA%\Google\Chrome\User Data)
+│   ├── Isolated session partitions (persist:arc-* & in-memory arc-ephemeral-*)
+│   ├── Built-in webRequest AdBlocker & PowerPoint COM PPT-to-PDF converter
+│   ├── Background tor.exe process manager & ControlPort (9051) circuit controller
+│   └── Application Menu / input shortcut routing, screen capture & full-screen handlers
+│
+├── preload.js (Context-Isolated IPC Bridge)
+│   └── Exposes narrow arcAPI methods via contextBridge (config, profiles, extensions, Tor, PPT, screen capture)
+│
+├── index.html & styles.css (Workspace Shell)
+│   ├── Collapsible/resizable sidebar, profile card modal & drag-and-drop zones
+│   ├── Topbar navigation, shrink-to-fit sub-tab strip & Settings page
+│   └── Full-bleed <webview> container & 3D sticky note styling
+│
+└── renderer.js (Workspace State & UI Controller)
+    ├── Manages workspaces, per-workspace active sub-tabs, URL sync & synchronous exit flush
+    ├── Renders isolated <webview> instances, selection popup & Circle-to-Search overlay
+    └── Drives Settings (shortcut customizer, extensions, Tor proxy) & per-tab sticky notes
 ```
