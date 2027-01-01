@@ -800,6 +800,30 @@ app.whenReady().then(async () => {
   createWindow();
 
   app.on('web-contents-created', (_event, contents) => {
+    if (contents.getType() === 'webview') {
+      contents.setWindowOpenHandler(({ url }) => {
+        if (!url || url === 'about:blank') return { action: 'allow' };
+        // Keep OAuth / sign-in popups working normally
+        const lower = url.toLowerCase();
+        const isAuthPopup =
+          lower.includes('accounts.google.com') ||
+          lower.includes('login.microsoftonline.com') ||
+          lower.includes('login.live.com') ||
+          lower.includes('appleid.apple.com') ||
+          lower.includes('github.com/login/oauth') ||
+          lower.includes('auth0.com');
+        if (isAuthPopup) return { action: 'allow' };
+
+        if (/^(https?|file):\/\//i.test(url)) {
+          const win = mainWindow || BrowserWindow.getAllWindows()[0];
+          if (win && !win.isDestroyed()) {
+            win.webContents.send('webview-open-tab', url);
+          }
+        }
+        return { action: 'deny' };
+      });
+    }
+
     contents.on('enter-html-full-screen', () => {
       const win = mainWindow || BrowserWindow.getAllWindows()[0];
       if (!win || win.isDestroyed() || contents.id === win.webContents.id) return;

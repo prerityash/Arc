@@ -1540,6 +1540,21 @@ window.arcAPI.onWebviewSearch((text) => {
   render();
 });
 
+window.arcAPI.onWebviewOpenTab((url) => {
+  if (!url) return;
+  const activeWs = state.workspaces.find(w => w.id === state.activeWorkspaceId);
+  if (!activeWs) return;
+  let tabName = 'New Tab';
+  try {
+    tabName = new URL(url).hostname.replace(/^www\./, '') || url.split('/').pop() || 'New Tab';
+  } catch {}
+  const newTab = { id: `tab-${Date.now()}`, name: tabName, url };
+  activeWs.tabs.push(newTab);
+  activateTab(activeWs, newTab.id);
+  persist();
+  render();
+});
+
 function attachSelectionMenu(wv) {
   wv.addEventListener('dom-ready', () => {
     wv.executeJavaScript(`
