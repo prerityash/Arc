@@ -171,8 +171,7 @@ body {
 
 .workspace-item.active {
   background: #3a2d5c;
-  border-color: #8b6fe6;
-  box-shadow: inset 3px 0 0 var(--accent);
+  border-color: #6f59b5;
 }
 
 .workspace-icon {
@@ -749,9 +748,8 @@ body.app-fullscreen webview.active {
 .subtab.active {
   background: #3b2e5e;
   color: #ffffff;
-  border-color: #7d62d9;
+  border-color: #6f59b5;
   font-weight: 600;
-  box-shadow: inset 0 -2px 0 var(--accent);
 }
 
 .subtab-close {
