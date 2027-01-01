@@ -31,7 +31,6 @@ const els = {
   sidebar: document.getElementById('sidebar'),
   collapseBtn: document.getElementById('collapse-btn'),
   expandBtn: document.getElementById('expand-btn'),
-  addGroupBtn: document.getElementById('add-group-btn'),
   workspaceList: document.getElementById('workspace-list'),
   subtabBar: document.getElementById('subtab-bar'),
   webviewContainer: document.getElementById('webview-container'),
@@ -249,17 +248,9 @@ function closeTabContextMenu() {
   if (existing) existing.remove();
 }
 
-function closeGroupAssignPopover() {
-  const existing = document.querySelector('.group-assign-popover');
-  if (existing) existing.remove();
-}
-
 document.addEventListener('click', (e) => {
   if (!e.target.closest('.tab-context-menu')) {
     closeTabContextMenu();
-  }
-  if (!e.target.closest('.group-assign-popover, .group-assign-btn')) {
-    closeGroupAssignPopover();
   }
 });
 
@@ -375,19 +366,15 @@ function getDefaultGroupName() {
   return `Group ${state.groups.length + 1}`;
 }
 
-function createGroup(initialName = '', autoFocusRename = true, initialWsId = null) {
+function createGroup(initialName = '', autoFocusRename = true) {
   const grp = {
     id: `grp-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
     name: initialName || getDefaultGroupName(),
     color: GROUP_COLORS[state.groups.length % GROUP_COLORS.length],
     collapsed: false,
-    lastActiveWsId: initialWsId || null
+    lastActiveWsId: null
   };
   state.groups.push(grp);
-  if (initialWsId) {
-    const ws = state.workspaces.find(w => w.id === initialWsId);
-    if (ws) ws.groupId = grp.id;
-  }
   persist();
   renderWorkspaces();
   if (autoFocusRename) {
@@ -398,11 +385,36 @@ function createGroup(initialName = '', autoFocusRename = true, initialWsId = nul
   return grp;
 }
 
-if (els.addGroupBtn) {
-  els.addGroupBtn.addEventListener('click', () => {
+if (els.workspaceList) {
+  els.workspaceList.addEventListener('contextmenu', (e) => {
+    if (e.target.closest('.workspace-item, .group-section')) return;
+    e.preventDefault();
     closeTabContextMenu();
-    closeGroupAssignPopover();
-    createGroup('', true);
+
+    const menu = document.createElement('div');
+    menu.className = 'tab-context-menu';
+    menu.style.left = `${Math.min(e.clientX + 8, window.innerWidth - 160)}px`;
+    menu.style.top = `${Math.max(8, Math.min(e.clientY + 4, window.innerHeight - 90))}px`;
+
+    const newGroupBtn = document.createElement('button');
+    newGroupBtn.className = 'tab-context-item';
+    newGroupBtn.textContent = '+ New Group';
+    newGroupBtn.addEventListener('click', () => {
+      closeTabContextMenu();
+      createGroup('', true);
+    });
+
+    const newTabBtn = document.createElement('button');
+    newTabBtn.className = 'tab-context-item';
+    newTabBtn.textContent = '+ Add Tab';
+    newTabBtn.addEventListener('click', () => {
+      closeTabContextMenu();
+      openModal();
+    });
+
+    menu.appendChild(newGroupBtn);
+    menu.appendChild(newTabBtn);
+    document.body.appendChild(menu);
   });
 }
 
@@ -468,135 +480,13 @@ function startGroupRename(group, nameSpan) {
   });
 }
 
-function openGroupAssignPopover(group, anchorEl) {
-  closeTabContextMenu();
-  const existing = document.querySelector('.group-assign-popover');
-  if (existing && existing.dataset.groupId === group.id) {
-    existing.remove();
-    return;
-  }
-  closeGroupAssignPopover();
-
-  const popover = document.createElement('div');
-  popover.className = 'group-assign-popover';
-  popover.dataset.groupId = group.id;
-
-  const rect = anchorEl.getBoundingClientRect();
-  popover.style.left = `${Math.min(rect.right + 8, window.innerWidth - 260)}px`;
-  popover.style.top = `${Math.max(12, Math.min(rect.top - 8, window.innerHeight - 350))}px`;
-
-  const header = document.createElement('div');
-  header.className = 'group-assign-header';
-  header.innerHTML = `
-    <span style="display:flex;align-items:center;gap:6px;min-width:0;">
-      <span class="group-dot" style="background:${group.color};cursor:default;"></span>
-      <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">Tabs in ${escapeHtml(group.name)}</span>
-    </span>
-    <span class="group-count" id="assign-count-badge">${state.workspaces.filter(w => w.groupId === group.id).length}</span>
-  `;
-
-  const list = document.createElement('div');
-  list.className = 'group-assign-list';
-
-  const renderChecklist = () => {
-    list.innerHTML = '';
-    const badgeEl = header.querySelector('#assign-count-badge');
-    if (badgeEl) {
-      badgeEl.textContent = state.workspaces.filter(w => w.groupId === group.id).length;
-    }
-    if (state.workspaces.length === 0) {
-      const empty = document.createElement('div');
-      empty.className = 'group-empty-hint';
-      empty.textContent = 'No tabs open yet';
-      list.appendChild(empty);
-      return;
-    }
-    for (const ws of state.workspaces) {
-      const row = document.createElement('label');
-      row.className = 'group-assign-row';
-
-      const cb = document.createElement('input');
-      cb.type = 'checkbox';
-      cb.checked = ws.groupId === group.id;
-      cb.addEventListener('change', () => {
-        ws.groupId = cb.checked ? group.id : null;
-        if (cb.checked) group.collapsed = false;
-        persist();
-        renderWorkspaces();
-        renderChecklist();
-      });
-
-      const icon = document.createElement('span');
-      icon.className = 'group-assign-icon';
-      icon.innerHTML = getTabIconSvg(ws.icon, ws.ephemeral);
-
-      const name = document.createElement('span');
-      name.className = 'group-assign-name';
-      name.textContent = ws.name;
-
-      row.appendChild(cb);
-      row.appendChild(icon);
-      row.appendChild(name);
-
-      if (ws.groupId && ws.groupId !== group.id) {
-        const other = state.groups.find(g => g.id === ws.groupId);
-        if (other) {
-          const badge = document.createElement('span');
-          badge.className = 'group-assign-badge';
-          badge.textContent = other.name;
-          badge.style.borderLeft = `2px solid ${other.color}`;
-          row.appendChild(badge);
-        }
-      }
-      list.appendChild(row);
-    }
-  };
-  renderChecklist();
-
-  const footer = document.createElement('div');
-  footer.className = 'group-assign-footer';
-  const newTabBtn = document.createElement('button');
-  newTabBtn.className = 'group-assign-new-btn';
-  newTabBtn.textContent = `+ Open New Tab in ${group.name}`;
-  newTabBtn.addEventListener('click', () => {
-    closeGroupAssignPopover();
-    openModal(group.id);
-  });
-  footer.appendChild(newTabBtn);
-
-  popover.appendChild(header);
-  popover.appendChild(list);
-  popover.appendChild(footer);
-  document.body.appendChild(popover);
-}
-
 function openGroupContextMenu(group, clientX, clientY) {
   closeTabContextMenu();
-  closeGroupAssignPopover();
 
   const menu = document.createElement('div');
   menu.className = 'tab-context-menu';
-  menu.style.left = `${Math.min(clientX + 8, window.innerWidth - 170)}px`;
-  menu.style.top = `${Math.max(8, Math.min(clientY + 4, window.innerHeight - 180))}px`;
-
-  const assignBtn = document.createElement('button');
-  assignBtn.className = 'tab-context-item';
-  assignBtn.textContent = 'Add / Remove Tabs';
-  assignBtn.addEventListener('click', (ev) => {
-    ev.stopPropagation();
-    closeTabContextMenu();
-    const liveGroup = els.workspaceList.querySelector(`.group-section[data-group-id="${group.id}"]`);
-    const anchor = liveGroup?.querySelector('.group-assign-btn') || liveGroup || document.body;
-    openGroupAssignPopover(group, anchor);
-  });
-
-  const newTabBtn = document.createElement('button');
-  newTabBtn.className = 'tab-context-item';
-  newTabBtn.textContent = '+ New Tab in Group';
-  newTabBtn.addEventListener('click', () => {
-    closeTabContextMenu();
-    openModal(group.id);
-  });
+  menu.style.left = `${Math.min(clientX + 8, window.innerWidth - 160)}px`;
+  menu.style.top = `${Math.max(8, Math.min(clientY + 4, window.innerHeight - 95))}px`;
 
   const renameBtn = document.createElement('button');
   renameBtn.className = 'tab-context-item';
@@ -608,36 +498,21 @@ function openGroupContextMenu(group, clientX, clientY) {
     if (nameSpan) startGroupRename(group, nameSpan);
   });
 
-  const colorBtn = document.createElement('button');
-  colorBtn.className = 'tab-context-item';
-  colorBtn.textContent = 'Cycle Color';
-  colorBtn.addEventListener('click', () => {
-    const idx = GROUP_COLORS.indexOf(group.color);
-    group.color = GROUP_COLORS[(idx + 1) % GROUP_COLORS.length];
-    persist();
-    closeTabContextMenu();
-    renderWorkspaces();
-  });
-
   const deleteBtn = document.createElement('button');
   deleteBtn.className = 'tab-context-item danger';
-  deleteBtn.textContent = 'Ungroup & Delete';
+  deleteBtn.textContent = 'Delete';
   deleteBtn.addEventListener('click', () => {
     closeTabContextMenu();
     removeGroup(group.id);
   });
 
-  menu.appendChild(assignBtn);
-  menu.appendChild(newTabBtn);
   menu.appendChild(renameBtn);
-  menu.appendChild(colorBtn);
   menu.appendChild(deleteBtn);
   document.body.appendChild(menu);
 }
 
 function openWorkspaceContextMenu(ws, clientX, clientY) {
   closeTabContextMenu();
-  closeGroupAssignPopover();
 
   const menu = document.createElement('div');
   menu.className = 'tab-context-menu';
@@ -715,10 +590,10 @@ function openWorkspaceContextMenu(ws, clientX, clientY) {
 
   const newGrpBtn = document.createElement('button');
   newGrpBtn.className = 'tab-context-item';
-  newGrpBtn.textContent = '+ New Group with Tab';
+  newGrpBtn.textContent = '+ New Group';
   newGrpBtn.addEventListener('click', () => {
     closeTabContextMenu();
-    createGroup('', true, ws.id);
+    createGroup('', true);
   });
   menu.appendChild(newGrpBtn);
 
@@ -839,24 +714,11 @@ function renderWorkspaces() {
     const nameSpan = document.createElement('span');
     nameSpan.className = 'group-name';
     nameSpan.textContent = group.name;
-    nameSpan.title = `${group.name} (${groupTabs.length} tabs) — double-click to rename`;
+    nameSpan.title = `${group.name} — double-click to rename`;
     nameSpan.addEventListener('dblclick', (e) => {
       e.preventDefault();
       e.stopPropagation();
       startGroupRename(group, nameSpan);
-    });
-
-    const countSpan = document.createElement('span');
-    countSpan.className = 'group-count';
-    countSpan.textContent = String(groupTabs.length);
-
-    const assignBtn = document.createElement('button');
-    assignBtn.className = 'group-assign-btn';
-    assignBtn.textContent = '+';
-    assignBtn.title = 'Add / check tabs for this group';
-    assignBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      openGroupAssignPopover(group, assignBtn);
     });
 
     const moreBtn = document.createElement('button');
@@ -871,8 +733,6 @@ function renderWorkspaces() {
     header.appendChild(chevron);
     header.appendChild(dot);
     header.appendChild(nameSpan);
-    header.appendChild(countSpan);
-    header.appendChild(assignBtn);
     header.appendChild(moreBtn);
 
     header.addEventListener('click', (e) => {
@@ -937,11 +797,7 @@ function renderWorkspaces() {
     if (groupTabs.length === 0) {
       const hint = document.createElement('div');
       hint.className = 'group-empty-hint';
-      hint.textContent = 'Drag tabs here or click +';
-      hint.addEventListener('click', (e) => {
-        e.stopPropagation();
-        openGroupAssignPopover(group, assignBtn);
-      });
+      hint.textContent = 'Drag tabs here';
       itemsWrap.appendChild(hint);
     } else {
       for (const ws of groupTabs) {
