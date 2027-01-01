@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Arc Office Viewer</title>
+  <style>
+    body {
+      margin: 0;
+      padding: 32px;
+      background: #111017;
+      color: #f5effd;
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    }
+    .header {
+      max-width: 900px;
+      margin: 0 auto 24px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid #2b253d;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .header h1 {
+      font-size: 18px;
+      margin: 0;
+      color: #ac92ff;
+    }
+    .container {
+      max-width: 900px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+    .slide {
+      background: #191626;
+      border: 1px solid #2b253d;
+      border-radius: 12px;
+      padding: 24px 28px;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+    }
+    .slide-num {
+      font-size: 11px;
+      font-weight: 600;
+      color: #a6a0bb;
+      text-transform: uppercase;
+      letter-spacing: 0.8px;
+      margin-bottom: 12px;
+    }
+    .slide p {
+      margin: 6px 0;
+      line-height: 1.55;
+      font-size: 15px;
+    }
+    .slide p:first-of-type {
+      font-size: 20px;
+      font-weight: 600;
+      color: #ffffff;
+      margin-bottom: 12px;
+    }
+    .docx-content {
+      background: #191626;
+      border: 1px solid #2b253d;
+      border-radius: 12px;
+      padding: 32px 36px;
+      line-height: 1.65;
+    }
+    .docx-content h1, .docx-content h2, .docx-content h3 {
+      color: #ac92ff;
+    }
+    .error {
+      color: #ef4444;
+      background: rgba(239, 68, 68, 0.1);
+      padding: 16px;
+      border-radius: 8px;
+    }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <h1 id="file-title">Loading...</h1>
+  </div>
+  <div id="content" class="container"></div>
+
+  <script>
+    (async () => {
+      const params = new URLSearchParams(window.location.search);
+      const filePath = params.get('path');
+      const titleEl = document.getElementById('file-title');
+      const contentEl = document.getElementById('content');
+
+      if (!filePath) {
+        titleEl.textContent = 'No file specified';
+        return;
+      }
+
+      try {
+        const data = await window.arcAPI.readOfficeFile(filePath);
+        titleEl.textContent = data.name;
+
+        if (data.type === 'pptx') {
+          if (data.slides.length === 0) {
+            contentEl.innerHTML = '<div class="slide"><p>No text content found in slides.</p></div>';
+            return;
+          }
+          for (const slide of data.slides) {
+            const card = document.createElement('div');
+            card.className = 'slide';
+            const num = document.createElement('div');
+            num.className = 'slide-num';
+            num.textContent = `Slide ${slide.number}`;
+            card.appendChild(num);
+            for (const line of slide.texts) {
+              const p = document.createElement('p');
+              p.textContent = line;
+              card.appendChild(p);
+            }
+            contentEl.appendChild(card);
+          }
+        } else if (data.type === 'docx') {
+          const doc = document.createElement('div');
+          doc.className = 'docx-content';
+          doc.innerHTML = data.html;
+          contentEl.appendChild(doc);
+        }
+      } catch (err) {
+        titleEl.textContent = 'Error opening file';
+        contentEl.innerHTML = `<div class="error">${err.message}</div>`;
+      }
+    })();
+  </script>
+</body>
+</html>

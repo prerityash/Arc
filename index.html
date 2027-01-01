@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Arc — Unified AI Workspace</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div id="app">
+    <!-- Collapsible Left Sidebar -->
+    <aside id="sidebar">
+      <div class="sidebar-header">
+        <div class="brand">
+          <div class="brand-icon">
+            <img src="assest/arc%20icon.svg" alt="Arc" width="32" height="32" />
+          </div>
+          <div class="brand-text">
+            <span class="brand-name">Arc</span>
+            <span class="brand-sub">UNIFIED AI WORKSPACE</span>
+          </div>
+        </div>
+        <button id="collapse-btn" class="icon-btn collapse-box" title="Collapse Sidebar (Ctrl+B)">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/>
+          </svg>
+        </button>
+      </div>
+
+      <div class="sidebar-section-header">
+        <span class="sidebar-section-label">TABS</span>
+        <span id="sidebar-shortcut-pill" class="shortcut-pill">Ctrl+B</span>
+      </div>
+      <div id="workspace-list" class="workspace-list"></div>
+
+      <div class="sidebar-footer">
+        <div id="drop-zone" class="drop-zone">
+          <span>Drop URL or File Here</span>
+          <small>Drag from PC</small>
+        </div>
+        <button id="settings-btn" class="secondary-btn settings-footer-btn">⚙ Settings</button>
+      </div>
+    </aside>
+    <div id="sidebar-resizer" class="sidebar-resizer" title="Drag to resize sidebar"></div>
+
+    <!-- Main Workspace Area -->
+    <main id="main-area">
+      <header id="topbar">
+        <button id="expand-btn" class="icon-btn hidden" title="Expand Sidebar (Ctrl+B)">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/>
+          </svg>
+        </button>
+        <div class="nav-controls">
+          <button id="back-btn" class="icon-btn" title="Back">←</button>
+          <button id="forward-btn" class="icon-btn" title="Forward">→</button>
+          <button id="reload-btn" class="icon-btn" title="Reload">↻</button>
+        </div>
+        <div id="subtab-bar" class="subtab-bar"></div>
+        <button id="tor-circuit-btn" class="signin-btn hidden" title="Shuffle Tor Circuit (New Route)">🔄 New Circuit</button>
+        <button id="sticky-btn" class="signin-btn" title="Toggle Sticky Note for this tab">📝 Note</button>
+        <button id="lens-btn" class="signin-btn" title="Circle to Search (Ctrl+L)">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#ac92ff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>
+          </svg>
+          <span>Search</span>
+        </button>
+      </header>
+
+      <div id="webview-container" class="webview-container">
+        <div id="empty-state" class="empty-state hidden">
+          <div class="welcome-card">
+            <img src="assest/Welcome%20to%20Arc.svg" alt="Welcome to Arc" class="welcome-svg" />
+            <button id="empty-add-btn" class="primary-btn empty-cta">+ Add Your First Tab</button>
+          </div>
+        </div>
+        <div id="settings-view" class="settings-view hidden">
+          <div class="settings-page">
+            <div class="settings-page-header">
+              <h2>Keyboard Shortcuts</h2>
+              <button type="button" id="shortcuts-reset-btn" class="secondary-btn">Reset Defaults</button>
+            </div>
+            <div id="shortcuts-list" class="shortcuts-list"></div>
+            <div class="settings-page-header" style="margin-top: 32px;">
+              <h2>Chrome Extensions</h2>
+              <span class="shortcut-pill" id="ext-ws-label">Active Tab</span>
+            </div>
+            <p class="settings-note">Content-script extensions from your Chrome profile (restart or reload tab after toggling).</p>
+            <div id="extensions-list" class="shortcuts-list"></div>
+          </div>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <!-- Add Tab Modal (Chrome-style Profile Cards) -->
+  <div id="modal-overlay" class="modal-overlay hidden">
+    <div class="modal modal-cards">
+      <div class="modal-header">
+        <h3>Choose a Profile</h3>
+        <button id="modal-close-btn" class="icon-btn">✕</button>
+      </div>
+      <div id="profile-cards-grid" class="profile-cards-grid"></div>
+    </div>
+  </div>
+
+  <script src="renderer.js"></script>
+</body>
+</html>

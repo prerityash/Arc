@@ -1,0 +1,1876 @@
+const DEFAULT_SHORTCUTS = {
+  toggleSidebar: 'Ctrl+B',
+  newWorkspace: 'Ctrl+N',
+  searchScreen: 'Ctrl+L',
+  openSettings: 'Ctrl+S',
+  toggleStickyNote: 'Ctrl+M',
+  toggleFullscreen: 'Ctrl+Shift+F',
+  nextTab: 'Shift+ArrowDown',
+  prevTab: 'Shift+ArrowUp',
+  nextSubTab: 'Shift+ArrowRight',
+  prevSubTab: 'Shift+ArrowLeft'
+};
+
+const state = {
+  chromeProfiles: [],
+  workspaces: [], // { id, name, email, tabs: [{ id, name, url }] }
+  activeWorkspaceId: null,
+  activeTabId: null,
+  sidebarWidth: null,
+  shortcuts: { ...DEFAULT_SHORTCUTS }
+};
+
+const els = {
+  sidebar: document.getElementById('sidebar'),
+  collapseBtn: document.getElementById('collapse-btn'),
+  expandBtn: document.getElementById('expand-btn'),
+  workspaceList: document.getElementById('workspace-list'),
+  subtabBar: document.getElementById('subtab-bar'),
+  webviewContainer: document.getElementById('webview-container'),
+  emptyState: document.getElementById('empty-state'),
+  emptyAddBtn: document.getElementById('empty-add-btn'),
+  settingsBtn: document.getElementById('settings-btn'),
+  settingsView: document.getElementById('settings-view'),
+  shortcutsResetBtn: document.getElementById('shortcuts-reset-btn'),
+  shortcutsList: document.getElementById('shortcuts-list'),
+  extensionsList: document.getElementById('extensions-list'),
+  extWsLabel: document.getElementById('ext-ws-label'),
+  sidebarShortcutPill: document.getElementById('sidebar-shortcut-pill'),
+  backBtn: document.getElementById('back-btn'),
+  forwardBtn: document.getElementById('forward-btn'),
+  reloadBtn: document.getElementById('reload-btn'),
+  torCircuitBtn: document.getElementById('tor-circuit-btn'),
+  stickyBtn: document.getElementById('sticky-btn'),
+  lensBtn: document.getElementById('lens-btn'),
+  modalOverlay: document.getElementById('modal-overlay'),
+  modalCloseBtn: document.getElementById('modal-close-btn'),
+  profileCardsGrid: document.getElementById('profile-cards-grid')
+};
+
+function activateWorkspace(ws) {
+  if (!ws) {
+    state.activeWorkspaceId = null;
+    state.activeTabId = null;
+    return;
+  }
+  state.activeWorkspaceId = ws.id;
+  const resolvedTabId = (ws.activeTabId && ws.tabs.some(t => t.id === ws.activeTabId))
+    ? ws.activeTabId
+    : (ws.tabs[0]?.id ?? null);
+  ws.activeTabId = resolvedTabId;
+  state.activeTabId = resolvedTabId;
+}
+
+function activateTab(ws, tabId) {
+  if (!ws) return;
+  ws.activeTabId = tabId;
+  state.activeTabId = tabId;
+}
+
+async function init() {
+  state.chromeProfiles = await window.arcAPI.getChromeProfiles();
+  const saved = await window.arcAPI.loadConfig();
+
+  if (saved && Array.isArray(saved.workspaces)) {
+    state.workspaces = saved.workspaces;
+    const activeWs = state.workspaces.find(w => w.id === saved.activeWorkspaceId) || state.workspaces[0];
+    if (activeWs && saved.activeTabId && activeWs.tabs.some(t => t.id === saved.activeTabId) && !activeWs.activeTabId) {
+      activeWs.activeTabId = saved.activeTabId;
+    }
+    activateWorkspace(activeWs);
+    if (saved.shortcuts) {
+      state.shortcuts = { ...DEFAULT_SHORTCUTS, ...saved.shortcuts };
+    }
+    if (saved.sidebarWidth) {
+      state.sidebarWidth = saved.sidebarWidth;
+      els.sidebar.style.width = `${saved.sidebarWidth}px`;
+      els.sidebar.style.minWidth = `${saved.sidebarWidth}px`;
+    }
+  } else {
+    state.workspaces = [];
+    state.activeWorkspaceId = null;
+    state.activeTabId = null;
+  }
+
+  populateProfileSelect();
+  syncShortcutUI();
+  // Wait for saved extensions to load into each partition BEFORE rendering webviews
+  const extLoads = [];
+  for (const ws of state.workspaces) {
+    if (ws.ephemeral && ws.torProxyEnabled) {
+      const partitionKey = ws.partitionId || ws.id;
+      extLoads.push(
+        window.arcAPI.setAnonymousProxy({
+          partition: `arc-ephemeral-${partitionKey}`,
+          enabled: true,
+          proxyRule: ws.torProxyRule || ''
+        }).catch(() => {})
+      );
+    }
+    if (ws.builtInAdBlock && !ws.ephemeral) {
+      const partitionKey = ws.partitionId || ws.id;
+      extLoads.push(
+        window.arcAPI.setWorkspaceAdBlock({
+          partition: `persist:arc-${partitionKey}`,
+          enabled: true
+        }).catch(() => {})
+      );
+    }
+    if (Array.isArray(ws.enabledExtensions) && ws.enabledExtensions.length > 0 && !ws.ephemeral) {
+      const partitionKey = ws.partitionId || ws.id;
+      extLoads.push(
+        window.arcAPI.loadWorkspaceExtensions({
+          partition: `persist:arc-${partitionKey}`,
+          paths: ws.enabledExtensions
+        }).catch(() => {})
+      );
+    }
+  }
+  await Promise.all(extLoads);
+  render();
+}
+
+let persistTimer = null;
+
+function persist() {
+  if (persistTimer) clearTimeout(persistTimer);
+  persistTimer = setTimeout(() => {
+    persistTimer = null;
+    window.arcAPI.saveConfig({
+      workspaces: state.workspaces,
+      activeWorkspaceId: state.activeWorkspaceId,
+      activeTabId: state.activeTabId,
+      sidebarWidth: state.sidebarWidth,
+      shortcuts: state.shortcuts
+    });
+  }, 250);
+}
+
+function populateProfileSelect() {
+  els.profileCardsGrid.innerHTML = '';
+
+  // Discovered Chrome profiles as cards
+  for (const p of state.chromeProfiles) {
+    const card = document.createElement('div');
+    card.className = 'profile-card';
+    const initial = (p.name || 'P').charAt(0).toUpperCase();
+    card.innerHTML = `
+      <div class="profile-avatar">${escapeHtml(initial)}</div>
+      <div class="profile-card-name">${escapeHtml(p.name)}</div>
+      ${p.email ? `<div class="profile-card-sub">${escapeHtml(p.email)}</div>` : ''}
+    `;
+    card.addEventListener('click', () => {
+      const partitionId = `chrome-${p.id.replace(/\s+/g, '-').toLowerCase()}`;
+      const ws = {
+        id: `ws-${Date.now()}`,
+        partitionId,
+        chromeProfileId: p.id,
+        name: p.name,
+        email: '',
+        tabs: [{ id: `tab-${Date.now()}`, name: 'New Tab', url: 'https://www.google.com' }]
+      };
+      state.workspaces.push(ws);
+      activateWorkspace(ws);
+      persist();
+      closeModal();
+      render();
+    });
+    els.profileCardsGrid.appendChild(card);
+  }
+
+  // Anonymous (Private) profile card
+  const anonCard = document.createElement('div');
+  anonCard.className = 'profile-card';
+  anonCard.innerHTML = `
+    <div class="profile-avatar anon">🕶</div>
+    <div class="profile-card-name">Anonymous</div>
+    <div class="profile-card-sub">Private</div>
+  `;
+  anonCard.addEventListener('click', () => {
+    const wsId = `ws-anon-${Date.now()}`;
+    const ws = {
+      id: wsId,
+      name: 'Anonymous',
+      email: '',
+      icon: 'glasses',
+      ephemeral: true,
+      tabs: [{ id: `tab-${Date.now()}`, name: 'DuckDuckGo', url: 'https://start.duckduckgo.com/' }]
+    };
+    state.workspaces.push(ws);
+    activateWorkspace(ws);
+    persist();
+    closeModal();
+    render();
+  });
+  els.profileCardsGrid.appendChild(anonCard);
+}
+
+function render() {
+  renderWorkspaces();
+  renderSubtabs();
+  renderWebviews();
+  syncShortcutsPausedState();
+}
+
+function closeTabContextMenu() {
+  const existing = document.querySelector('.tab-context-menu');
+  if (existing) existing.remove();
+}
+
+document.addEventListener('click', (e) => {
+  if (!e.target.closest('.tab-context-menu')) {
+    closeTabContextMenu();
+  }
+});
+
+function startInlineRename(ws, nameSpan) {
+  const input = document.createElement('input');
+  input.type = 'text';
+  input.className = 'workspace-rename-input';
+  input.value = ws.name;
+  nameSpan.replaceWith(input);
+  input.focus();
+  input.select();
+
+  const commit = () => {
+    const next = input.value.trim();
+    if (next) {
+      ws.name = next;
+      persist();
+    }
+    renderWorkspaces();
+  };
+  input.addEventListener('blur', commit);
+  input.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Enter') commit();
+    if (ev.key === 'Escape') renderWorkspaces();
+  });
+}
+
+const TAB_ICONS = {
+  work: {
+    label: 'Work',
+    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="14" x="2" y="7" rx="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/></svg>'
+  },
+  music: {
+    label: 'Music',
+    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>'
+  },
+  document: {
+    label: 'Document',
+    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z"/><polyline points="14 2 14 8 20 8"/><line x1="16" x2="8" y1="13" y2="13"/><line x1="16" x2="8" y1="17" y2="17"/></svg>'
+  },
+  paper: {
+    label: 'Paper',
+    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></svg>'
+  },
+  pen: {
+    label: 'Pen',
+    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>'
+  },
+  research: {
+    label: 'Research',
+    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18h8"/><path d="M3 22h18"/><path d="M14 22a7 7 0 1 0 0-14h-1"/><path d="M9 14h2"/><path d="M9 12a2 2 0 0 1-2-2V6h6v4a2 2 0 0 1-2 2Z"/><path d="M12 6V3a1 1 0 0 0-1-1H9a1 1 0 0 0-1 1v3"/></svg>'
+  },
+  game: {
+    label: 'Game',
+    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="6" x2="10" y1="12" y2="12"/><line x1="8" x2="8" y1="10" y2="14"/><line x1="15" x2="15.01" y1="13" y2="13"/><line x1="18" x2="18.01" y1="11" y2="11"/><rect width="20" height="12" x="2" y="6" rx="2"/></svg>'
+  },
+  code: {
+    label: 'Code',
+    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>'
+  },
+  gpt: {
+    label: 'GPT',
+    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a4.5 4.5 0 0 1 4.2 2.9 4.5 4.5 0 0 1 2.7 7.1 4.5 4.5 0 0 1-2.7 7.1 4.5 4.5 0 0 1-8.4 0 4.5 4.5 0 0 1-2.7-7.1 4.5 4.5 0 0 1 2.7-7.1A4.5 4.5 0 0 1 12 3Z"/><circle cx="12" cy="12" r="2.2"/></svg>'
+  },
+  gemini: {
+    label: 'Gemini',
+    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2c.6 5.2 4.8 9.4 10 10-5.2.6-9.4 4.8-10 10-.6-5.2-4.8-9.4-10-10 5.2-.6 9.4-4.8 10-10Z"/></svg>'
+  },
+  perplexity: {
+    label: 'Perplexity',
+    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v20"/><path d="M5 7l7 5 7-5"/><path d="M5 17l7-5 7 5"/><rect x="5" y="4" width="14" height="16" rx="1"/></svg>'
+  },
+  glasses: {
+    label: 'Private',
+    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="15" r="4"/><circle cx="18" cy="15" r="4"/><path d="M14 15a2 2 0 0 0-2-2 2 2 0 0 0-2 2"/><path d="M2.5 13 5 7c.7-1.3 1.4-2 3-2"/><path d="M21.5 13 19 7c-.7-1.3-1.5-2-3-2"/></svg>'
+  }
+};
+
+function getTabIconSvg(iconKey, isEphemeral = false) {
+  if (!iconKey && isEphemeral) return TAB_ICONS.glasses.svg;
+  return (TAB_ICONS[iconKey] || TAB_ICONS.work).svg;
+}
+
+function renderWorkspaces() {
+  els.workspaceList.innerHTML = '';
+  for (const ws of state.workspaces) {
+    const item = document.createElement('div');
+    item.className = `workspace-item ${ws.id === state.activeWorkspaceId ? 'active' : ''}`;
+    item.dataset.wsId = ws.id;
+    item.draggable = true;
+    item.innerHTML = `
+      <div class="workspace-icon">${getTabIconSvg(ws.icon, ws.ephemeral)}</div>
+      <div class="workspace-info">
+        <span class="workspace-name" title="Double-click for options">${escapeHtml(ws.name)}</span>
+      </div>
+    `;
+
+    item.addEventListener('dragstart', (e) => {
+      e.dataTransfer.setData('application/x-arc-workspace', ws.id);
+      e.dataTransfer.effectAllowed = 'move';
+    });
+
+    item.addEventListener('dragover', (e) => {
+      if (e.dataTransfer?.types?.includes('application/x-arc-workspace')) {
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'move';
+      }
+    });
+
+    item.addEventListener('drop', (e) => {
+      const draggedId = e.dataTransfer.getData('application/x-arc-workspace');
+      if (!draggedId || draggedId === ws.id) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const fromIdx = state.workspaces.findIndex(w => w.id === draggedId);
+      const toIdx = state.workspaces.findIndex(w => w.id === ws.id);
+      if (fromIdx !== -1 && toIdx !== -1) {
+        const [moved] = state.workspaces.splice(fromIdx, 1);
+        state.workspaces.splice(toIdx, 0, moved);
+        persist();
+        renderWorkspaces();
+      }
+    });
+
+    // Double-click anywhere on the tab to open Rename / Delete menu beside it
+    item.addEventListener('dblclick', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      closeTabContextMenu();
+
+      const menu = document.createElement('div');
+      menu.className = 'tab-context-menu';
+      menu.style.left = `${Math.min(e.clientX + 8, window.innerWidth - 150)}px`;
+      menu.style.top = `${Math.max(8, Math.min(e.clientY + 4, window.innerHeight - 90))}px`;
+
+      const renameBtn = document.createElement('button');
+      renameBtn.className = 'tab-context-item';
+      renameBtn.textContent = 'Rename';
+      renameBtn.addEventListener('click', () => {
+        closeTabContextMenu();
+        const liveItem = els.workspaceList.querySelector(`.workspace-item[data-ws-id="${ws.id}"]`);
+        const nameSpan = liveItem?.querySelector('.workspace-name');
+        if (nameSpan) startInlineRename(ws, nameSpan);
+      });
+
+      const iconBtn = document.createElement('button');
+      iconBtn.className = 'tab-context-item';
+      iconBtn.textContent = 'Icon';
+      iconBtn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        menu.innerHTML = '';
+        menu.style.minWidth = '230px';
+        const grid = document.createElement('div');
+        grid.className = 'icon-picker-grid';
+        for (const [key, def] of Object.entries(TAB_ICONS)) {
+          const btn = document.createElement('button');
+          btn.className = 'icon-picker-btn';
+          btn.innerHTML = `${def.svg}<span>${def.label}</span>`;
+          btn.addEventListener('click', () => {
+            ws.icon = key;
+            persist();
+            closeTabContextMenu();
+            renderWorkspaces();
+          });
+          grid.appendChild(btn);
+        }
+        menu.appendChild(grid);
+      });
+
+      const deleteBtn = document.createElement('button');
+      deleteBtn.className = 'tab-context-item danger';
+      deleteBtn.textContent = 'Delete';
+      deleteBtn.addEventListener('click', () => {
+        closeTabContextMenu();
+        removeWorkspace(ws.id);
+      });
+
+      menu.appendChild(renameBtn);
+      menu.appendChild(iconBtn);
+      menu.appendChild(deleteBtn);
+      document.body.appendChild(menu);
+    });
+
+    item.addEventListener('click', (e) => {
+      if (e.target.classList.contains('workspace-rename-input')) return;
+      activateWorkspace(ws);
+      persist();
+      render();
+    });
+    els.workspaceList.appendChild(item);
+  }
+
+  // Hover on empty space in left panel shows "+ Add Tab"
+  const emptyAdd = document.createElement('div');
+  emptyAdd.className = 'workspace-empty-add';
+  emptyAdd.textContent = '+ Add Tab';
+  emptyAdd.addEventListener('click', openModal);
+  els.workspaceList.appendChild(emptyAdd);
+}
+
+function removeWorkspace(wsId) {
+  const ws = state.workspaces.find(w => w.id === wsId);
+  if (!ws) return;
+
+  // Remove any webviews belonging to this workspace's tabs
+  for (const tab of ws.tabs) {
+    const wv = els.webviewContainer.querySelector(`webview[data-tab-id="${tab.id}"]`);
+    if (wv) wv.remove();
+  }
+
+  state.workspaces = state.workspaces.filter(w => w.id !== wsId);
+  if (state.activeWorkspaceId === wsId) {
+    activateWorkspace(state.workspaces[0]);
+  }
+  persist();
+  render();
+}
+
+function renderSubtabs() {
+  els.subtabBar.innerHTML = '';
+  const activeWs = state.workspaces.find(w => w.id === state.activeWorkspaceId);
+  if (!activeWs) return;
+
+  for (const tab of activeWs.tabs) {
+    const el = document.createElement('div');
+    el.className = `subtab ${tab.id === state.activeTabId ? 'active' : ''}`;
+    el.draggable = true;
+    el.dataset.tabId = tab.id;
+    el.innerHTML = `
+      <span>${escapeHtml(tab.name)}</span>
+      <span class="subtab-close" title="Close tab">✕</span>
+    `;
+    el.addEventListener('dragstart', (e) => {
+      e.dataTransfer.setData('application/x-arc-tab', tab.id);
+      e.dataTransfer.effectAllowed = 'move';
+    });
+    el.addEventListener('dragover', (e) => {
+      if (e.dataTransfer.types.includes('application/x-arc-tab')) {
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'move';
+      }
+    });
+    el.addEventListener('drop', (e) => {
+      const draggedId = e.dataTransfer.getData('application/x-arc-tab');
+      if (!draggedId || draggedId === tab.id) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const fromIdx = activeWs.tabs.findIndex(t => t.id === draggedId);
+      const toIdx = activeWs.tabs.findIndex(t => t.id === tab.id);
+      if (fromIdx !== -1 && toIdx !== -1) {
+        const [moved] = activeWs.tabs.splice(fromIdx, 1);
+        activeWs.tabs.splice(toIdx, 0, moved);
+        persist();
+        renderSubtabs();
+      }
+    });
+    el.addEventListener('click', (e) => {
+      if (e.target.classList.contains('subtab-close')) {
+        removeTab(activeWs.id, tab.id);
+        return;
+      }
+      activateTab(activeWs, tab.id);
+      persist();
+      renderSubtabs();
+      renderWebviews();
+    });
+    els.subtabBar.appendChild(el);
+  }
+}
+
+function renderWebviews() {
+  const activeWs = state.workspaces.find(w => w.id === state.activeWorkspaceId);
+  if (els.torCircuitBtn) {
+    els.torCircuitBtn.classList.toggle('hidden', !(activeWs?.ephemeral && activeWs?.torProxyEnabled));
+  }
+  const hasTabs = activeWs && activeWs.tabs.length > 0;
+  els.emptyState.classList.toggle('hidden', Boolean(hasTabs));
+
+  // Hide all existing webviews and settings view
+  const existing = els.webviewContainer.querySelectorAll('webview');
+  existing.forEach(wv => {
+    if (wv.classList.contains('active') && wv.dataset.tabId !== state.activeTabId) {
+      wv.executeJavaScript('if (document.fullscreenElement) document.exitFullscreen().catch(() => {});').catch(() => {});
+    }
+    wv.classList.remove('active');
+  });
+  els.settingsView.classList.add('hidden');
+
+  if (!hasTabs || !state.activeTabId) {
+    renderStickyNote(null);
+    return;
+  }
+
+  const activeTab = activeWs.tabs.find(t => t.id === state.activeTabId) || activeWs.tabs[0];
+  if (activeTab.url === 'arc://settings') {
+    renderShortcutsModal();
+    renderExtensionsSettings();
+    els.settingsView.classList.remove('hidden');
+    renderStickyNote(activeTab);
+    return;
+  }
+
+  let wv = els.webviewContainer.querySelector(`webview[data-tab-id="${activeTab.id}"]`);
+
+  if (!wv) {
+    wv = document.createElement('webview');
+    wv.dataset.tabId = activeTab.id;
+    // Ephemeral workspaces use an in-memory partition (no cookies/history saved on disk)
+    const partitionKey = activeWs.partitionId || activeWs.id;
+    const partition = activeWs.ephemeral ? `arc-ephemeral-${partitionKey}` : `persist:arc-${partitionKey}`;
+    wv.setAttribute('partition', partition);
+    if (activeTab.url.startsWith('viewer.html')) {
+      wv.setAttribute('preload', 'preload.js');
+    }
+    wv.setAttribute('src', activeTab.url);
+    wv.setAttribute('allowpopups', '');
+    attachSelectionMenu(wv);
+    attachYouTubeAdSkipper(wv, activeWs);
+
+    // Save navigated URL (including SPA route changes like ChatGPT chats & YouTube videos)
+    // Skip ephemeral/Anonymous tabs so private browsing leaves no history on disk.
+    if (!activeWs.ephemeral) {
+      const saveTabUrl = (navUrl) => {
+        if (!navUrl || navUrl.startsWith('about:') || navUrl === activeTab.url) return;
+        activeTab.url = navUrl;
+        persist();
+      };
+      wv.addEventListener('did-navigate', (e) => saveTabUrl(e.url));
+      wv.addEventListener('did-navigate-in-page', (e) => {
+        if (e.isMainFrame) saveTabUrl(e.url);
+      });
+    }
+
+    els.webviewContainer.appendChild(wv);
+  }
+
+  wv.classList.add('active');
+  renderStickyNote(activeTab);
+}
+
+function removeTab(wsId, tabId) {
+  const ws = state.workspaces.find(w => w.id === wsId);
+  if (!ws) return;
+  ws.tabs = ws.tabs.filter(t => t.id !== tabId);
+
+  const wv = els.webviewContainer.querySelector(`webview[data-tab-id="${tabId}"]`);
+  if (wv) wv.remove();
+
+  if (ws.activeTabId === tabId) {
+    ws.activeTabId = ws.tabs[0]?.id ?? null;
+  }
+  if (state.activeTabId === tabId) {
+    state.activeTabId = ws.activeTabId ?? ws.tabs[0]?.id ?? null;
+  }
+  persist();
+  render();
+}
+
+function getActiveWebview() {
+  return els.webviewContainer.querySelector('webview.active');
+}
+
+// Sidebar toggle
+function toggleSidebar() {
+  const collapsed = els.sidebar.classList.toggle('collapsed');
+  els.expandBtn.classList.toggle('hidden', !collapsed);
+}
+
+els.collapseBtn.addEventListener('click', toggleSidebar);
+els.expandBtn.addEventListener('click', toggleSidebar);
+function formatShortcutEvent(e) {
+  const parts = [];
+  if (e.ctrlKey) parts.push('Ctrl');
+  if (e.shiftKey) parts.push('Shift');
+  if (e.altKey) parts.push('Alt');
+  const key = e.key.length === 1 ? e.key.toUpperCase() : e.key;
+  if (!['Control', 'Shift', 'Alt', 'Meta'].includes(key)) {
+    parts.push(key);
+  }
+  return parts.join('+');
+}
+
+function toggleActiveStickyNote() {
+  const activeWs = state.workspaces.find(w => w.id === state.activeWorkspaceId);
+  const activeTab = activeWs?.tabs.find(t => t.id === state.activeTabId);
+  if (!activeTab) return;
+  if (!activeTab.stickyNote) {
+    activeTab.stickyNote = { visible: true, x: window.innerWidth - 310, y: 70, tasks: [] };
+  } else {
+    activeTab.stickyNote.visible = !activeTab.stickyNote.visible;
+  }
+  persist();
+  renderStickyNote(activeTab);
+}
+
+let lastRunShortcutAt = 0;
+let lastRunShortcutAction = '';
+
+function runShortcutAction(action) {
+  const now = Date.now();
+  if (action === lastRunShortcutAction && now - lastRunShortcutAt < 100) return;
+  lastRunShortcutAction = action;
+  lastRunShortcutAt = now;
+
+  if (action === 'toggleSidebar') {
+    toggleSidebar();
+  } else if (action === 'searchScreen') {
+    startCircleToSearch();
+  } else if (action === 'newWorkspace') {
+    openModal();
+  } else if (action === 'openSettings') {
+    openSignInTab('Settings', 'arc://settings', 'arc://settings');
+  } else if (action === 'toggleStickyNote') {
+    toggleActiveStickyNote();
+  } else if (action === 'toggleFullscreen') {
+    window.arcAPI.toggleAppFullscreen();
+  } else if (action === 'nextSubTab' || action === 'prevSubTab') {
+    const activeWs = state.workspaces.find(w => w.id === state.activeWorkspaceId);
+    if (!activeWs || activeWs.tabs.length === 0) return;
+    const len = activeWs.tabs.length;
+    const idx = activeWs.tabs.findIndex(t => t.id === state.activeTabId);
+    const cur = idx === -1 ? 0 : idx;
+    const nextIdx = action === 'nextSubTab' ? (cur + 1) % len : (cur - 1 + len) % len;
+    activateTab(activeWs, activeWs.tabs[nextIdx].id);
+    persist();
+    renderSubtabs();
+    renderWebviews();
+  } else if (action === 'nextTab' || action === 'prevTab') {
+    if (state.workspaces.length === 0) return;
+    const idx = state.workspaces.findIndex(w => w.id === state.activeWorkspaceId);
+    const len = state.workspaces.length;
+    const nextIdx = action === 'nextTab'
+      ? (idx + 1) % len
+      : (idx - 1 + len) % len;
+
+    const nextWs = state.workspaces[nextIdx];
+    activateWorkspace(nextWs);
+    persist();
+    render();
+  }
+}
+
+window.arcAPI.onShortcutTriggered((action) => {
+  runShortcutAction(action);
+});
+
+window.arcAPI.onWebviewFullscreen((active) => {
+  document.body.classList.toggle('app-fullscreen', Boolean(active));
+  // Force Chromium <webview> to recalculate its hit-test & input bounds after layout change
+  const wv = getActiveWebview();
+  if (wv) {
+    wv.style.height = 'calc(100% - 1px)';
+    requestAnimationFrame(() => {
+      wv.style.height = '';
+      if (active) {
+        try { wv.focus(); } catch {}
+      }
+    });
+  }
+  if (!active) {
+    syncShortcutsPausedState();
+  }
+});
+
+function syncShortcutsPausedState() {
+  const tag = document.activeElement?.tagName;
+  const isInput = tag === 'INPUT' || tag === 'TEXTAREA';
+  window.arcAPI.setShortcutsPaused(isInput);
+}
+
+document.addEventListener('focusin', syncShortcutsPausedState);
+
+document.addEventListener('focusout', () => {
+  setTimeout(syncShortcutsPausedState, 0);
+});
+
+document.addEventListener('keydown', (e) => {
+  const tag = document.activeElement?.tagName;
+  const isTyping = tag === 'INPUT' || tag === 'TEXTAREA';
+  if (isTyping) return;
+
+  const combo = formatShortcutEvent(e);
+  const matched = Object.entries(state.shortcuts).find(([, v]) => v === combo);
+  if (matched) {
+    e.preventDefault();
+    runShortcutAction(matched[0]);
+  }
+});
+
+// Resizable left panel
+const sidebarResizer = document.getElementById('sidebar-resizer');
+let isResizingSidebar = false;
+
+sidebarResizer.addEventListener('mousedown', (e) => {
+  isResizingSidebar = true;
+  sidebarResizer.classList.add('resizing');
+  document.body.style.cursor = 'col-resize';
+  e.preventDefault();
+});
+
+window.addEventListener('mousemove', (e) => {
+  if (!isResizingSidebar) return;
+  const newWidth = Math.max(160, Math.min(440, e.clientX));
+  els.sidebar.style.width = `${newWidth}px`;
+  els.sidebar.style.minWidth = `${newWidth}px`;
+});
+
+window.addEventListener('mouseup', () => {
+  if (!isResizingSidebar) return;
+  isResizingSidebar = false;
+  sidebarResizer.classList.remove('resizing');
+  document.body.style.cursor = '';
+  const width = Math.round(els.sidebar.getBoundingClientRect().width);
+  if (width >= 160) {
+    state.sidebarWidth = width;
+    persist();
+  }
+});
+
+// Flush all open non-private webview URLs, sticky notes, and active tab state synchronously right before Arc closes
+window.addEventListener('beforeunload', () => {
+  const activeWs = state.workspaces.find(w => w.id === state.activeWorkspaceId);
+  const activeTab = activeWs?.tabs.find(t => t.id === state.activeTabId);
+  const draftInput = document.querySelector('.sticky-paper-content > .sticky-add-input');
+  if (activeTab?.stickyNote && draftInput && draftInput.value.trim()) {
+    activeTab.stickyNote.tasks = activeTab.stickyNote.tasks || [];
+    activeTab.stickyNote.tasks.push({
+      id: `st-${Date.now()}`,
+      text: draftInput.value.trim(),
+      done: false,
+      important: false
+    });
+  }
+  for (const ws of state.workspaces) {
+    if (ws.ephemeral) continue;
+    for (const tab of ws.tabs) {
+      const wv = els.webviewContainer.querySelector(`webview[data-tab-id="${tab.id}"]`);
+      if (wv && typeof wv.getURL === 'function') {
+        try {
+          const currentUrl = wv.getURL();
+          if (currentUrl && !currentUrl.startsWith('about:')) {
+            tab.url = currentUrl;
+          }
+        } catch {}
+      }
+    }
+  }
+  window.arcAPI.saveConfigSync({
+    workspaces: state.workspaces,
+    activeWorkspaceId: state.activeWorkspaceId,
+    activeTabId: state.activeTabId,
+    sidebarWidth: state.sidebarWidth,
+    shortcuts: state.shortcuts
+  });
+});
+
+// Navigation controls
+els.backBtn.addEventListener('click', () => {
+  const wv = getActiveWebview();
+  if (wv && wv.canGoBack()) wv.goBack();
+});
+els.forwardBtn.addEventListener('click', () => {
+  const wv = getActiveWebview();
+  if (wv && wv.canGoForward()) wv.goForward();
+});
+els.reloadBtn.addEventListener('click', () => {
+  const wv = getActiveWebview();
+  if (wv) wv.reload();
+});
+
+function openSignInTab(name, urlMatch, url) {
+  const activeWs = state.workspaces.find(w => w.id === state.activeWorkspaceId);
+  if (!activeWs) return;
+
+  const existing = activeWs.tabs.find(t => t.url.includes(urlMatch));
+  if (existing) {
+    activateTab(activeWs, existing.id);
+  } else {
+    const newTab = {
+      id: `tab-${Date.now()}`,
+      name,
+      url
+    };
+    activeWs.tabs.push(newTab);
+    activateTab(activeWs, newTab.id);
+  }
+  persist();
+  render();
+}
+
+els.torCircuitBtn.addEventListener('click', async () => {
+  const activeWs = state.workspaces.find(w => w.id === state.activeWorkspaceId);
+  if (!activeWs || !activeWs.ephemeral) return;
+  const partition = `arc-ephemeral-${activeWs.partitionId || activeWs.id}`;
+  els.torCircuitBtn.textContent = '🔄 Shuffling...';
+  const res = await window.arcAPI.newTorCircuit(partition);
+  if (res?.ok && res.circuit?.length) {
+    const hops = res.circuit.map(h => `${h.country || '??'} (${h.role})`).join(' → ');
+    els.torCircuitBtn.title = `Active Tor Circuit: ${hops}`;
+  }
+  els.torCircuitBtn.textContent = '🔄 New Circuit';
+  const wv = getActiveWebview();
+  if (wv) wv.reload();
+});
+
+els.stickyBtn.addEventListener('click', toggleActiveStickyNote);
+
+els.lensBtn.addEventListener('click', () => {
+  startCircleToSearch();
+});
+
+// Modal handling
+function openModal() {
+  populateProfileSelect();
+  syncShortcutUI();
+  els.modalOverlay.classList.remove('hidden');
+}
+
+function closeModal() {
+  els.modalOverlay.classList.add('hidden');
+}
+
+els.emptyAddBtn.addEventListener('click', openModal);
+els.modalCloseBtn.addEventListener('click', closeModal);
+els.modalOverlay.addEventListener('click', (e) => {
+  if (e.target === els.modalOverlay) closeModal();
+});
+
+// Settings modal (shortcut customizer)
+const SHORTCUT_LABELS = {
+  toggleSidebar: 'Toggle Sidebar',
+  newWorkspace: 'New Tab / Profile',
+  searchScreen: 'Search Screen (Lens)',
+  openSettings: 'Open Settings',
+  toggleStickyNote: 'Toggle Sticky Note',
+  toggleFullscreen: 'Toggle Full Screen',
+  nextTab: 'Next Tab',
+  prevTab: 'Previous Tab',
+  nextSubTab: 'Next Sub-Tab',
+  prevSubTab: 'Previous Sub-Tab'
+};
+
+function syncShortcutUI() {
+  if (els.sidebarShortcutPill) {
+    els.sidebarShortcutPill.textContent = state.shortcuts.toggleSidebar;
+  }
+  if (els.collapseBtn) {
+    els.collapseBtn.title = `Collapse Sidebar (${state.shortcuts.toggleSidebar})`;
+  }
+  if (els.expandBtn) {
+    els.expandBtn.title = `Expand Sidebar (${state.shortcuts.toggleSidebar})`;
+  }
+  if (els.lensBtn) {
+    els.lensBtn.title = `Circle to Search (${state.shortcuts.searchScreen})`;
+  }
+  if (els.settingsBtn) {
+    els.settingsBtn.title = `Settings (${state.shortcuts.openSettings})`;
+  }
+  if (els.stickyBtn) {
+    els.stickyBtn.title = `Toggle Sticky Note (${state.shortcuts.toggleStickyNote})`;
+  }
+}
+
+function renderShortcutsModal() {
+  els.shortcutsList.innerHTML = '';
+  for (const [key, label] of Object.entries(SHORTCUT_LABELS)) {
+    const row = document.createElement('div');
+    row.className = 'shortcut-row';
+    const span = document.createElement('span');
+    span.textContent = label;
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.className = 'shortcut-input';
+    input.readOnly = true;
+    input.value = state.shortcuts[key] || '';
+    input.title = 'Click and press a key combination';
+    input.addEventListener('keydown', (e) => {
+      e.preventDefault();
+      if (['Control', 'Shift', 'Alt', 'Meta'].includes(e.key)) return;
+      const combo = formatShortcutEvent(e);
+      if (combo) {
+        state.shortcuts[key] = combo;
+        input.value = combo;
+        syncShortcutUI();
+        persist();
+      }
+    });
+    row.appendChild(span);
+    row.appendChild(input);
+    els.shortcutsList.appendChild(row);
+  }
+}
+
+els.settingsBtn.addEventListener('click', () => {
+  openSignInTab('Settings', 'arc://settings', 'arc://settings');
+});
+
+async function renderExtensionsSettings() {
+  if (!els.extensionsList) return;
+  const activeWs = state.workspaces.find(w => w.id === state.activeWorkspaceId);
+  if (!activeWs) return;
+
+  if (els.extWsLabel) els.extWsLabel.textContent = activeWs.name;
+  if (activeWs.ephemeral) {
+    const partitionKey = activeWs.partitionId || activeWs.id;
+    const partition = `arc-ephemeral-${partitionKey}`;
+    els.extensionsList.innerHTML = '';
+
+    const proxyRow = document.createElement('div');
+    proxyRow.className = 'shortcut-row';
+    const proxyLabel = document.createElement('span');
+    proxyLabel.textContent = 'Route via Tor / SOCKS5 Proxy';
+    const proxyToggle = document.createElement('input');
+    proxyToggle.type = 'checkbox';
+    proxyToggle.className = 'ext-toggle';
+    proxyToggle.checked = Boolean(activeWs.torProxyEnabled);
+    proxyRow.appendChild(proxyLabel);
+    proxyRow.appendChild(proxyToggle);
+
+    const ruleRow = document.createElement('div');
+    ruleRow.className = 'shortcut-row';
+    const ruleLabel = document.createElement('span');
+    ruleLabel.textContent = 'Proxy Address (auto 9050/9150 if empty)';
+    const ruleInput = document.createElement('input');
+    ruleInput.type = 'text';
+    ruleInput.className = 'shortcut-input';
+    ruleInput.style.width = '200px';
+    ruleInput.placeholder = 'socks5://127.0.0.1:9050';
+    ruleInput.value = activeWs.torProxyRule || '';
+    ruleRow.appendChild(ruleLabel);
+    ruleRow.appendChild(ruleInput);
+
+    const statusRow = document.createElement('div');
+    statusRow.className = 'settings-note';
+    statusRow.style.marginTop = '4px';
+    statusRow.textContent = activeWs.torProxyEnabled
+      ? `Tor proxy enabled (${activeWs.torProxyRule || 'auto 127.0.0.1:9050/9150'}).`
+      : 'Start Tor Expert Bundle / Tor Browser in background, then toggle on.';
+
+    const circuitBox = document.createElement('div');
+    circuitBox.className = 'shortcuts-list';
+    circuitBox.style.marginTop = '10px';
+
+    const renderCircuitList = async () => {
+      if (!activeWs.torProxyEnabled) {
+        circuitBox.innerHTML = '';
+        return;
+      }
+      const res = await window.arcAPI.getTorCircuit();
+      const hops = res?.circuit || [];
+      if (hops.length === 0) {
+        circuitBox.innerHTML = '<div class="settings-note">Circuit info will appear once Tor builds a circuit.</div>';
+        return;
+      }
+      circuitBox.innerHTML = '';
+      for (const hop of hops) {
+        const row = document.createElement('div');
+        row.className = 'shortcut-row';
+        row.innerHTML = `<span><strong>${escapeHtml(hop.country || '??')}</strong> (${escapeHtml(hop.role)}) — ${escapeHtml(hop.name)}</span><span class="shortcut-pill">${escapeHtml(hop.ip || '')}</span>`;
+        circuitBox.appendChild(row);
+      }
+    };
+
+    const shuffleBtn = document.createElement('button');
+    shuffleBtn.className = 'secondary-btn';
+    shuffleBtn.textContent = '🔄 Shuffle Tor Circuit';
+    shuffleBtn.style.marginTop = '8px';
+    shuffleBtn.style.alignSelf = 'flex-start';
+    shuffleBtn.addEventListener('click', async () => {
+      shuffleBtn.textContent = 'Shuffling...';
+      await window.arcAPI.newTorCircuit(partition);
+      shuffleBtn.textContent = '🔄 Shuffle Tor Circuit';
+      renderCircuitList();
+    });
+
+    const applyProxy = async () => {
+      activeWs.torProxyRule = ruleInput.value.trim();
+      if (proxyToggle.checked) {
+        statusRow.style.color = '';
+        statusRow.textContent = 'Starting Tor in background (bootstrapping)...';
+      }
+      const res = await window.arcAPI.setAnonymousProxy({
+        partition,
+        enabled: proxyToggle.checked,
+        proxyRule: activeWs.torProxyRule
+      });
+      if (proxyToggle.checked && !res?.ok) {
+        proxyToggle.checked = false;
+        activeWs.torProxyEnabled = false;
+        statusRow.textContent = res?.error || 'Could not connect to Tor proxy.';
+        statusRow.style.color = '#ef4444';
+      } else {
+        activeWs.torProxyEnabled = proxyToggle.checked;
+        statusRow.style.color = '';
+        statusRow.textContent = proxyToggle.checked
+          ? `Connected via ${res.rule}`
+          : 'Proxy disabled (direct connection).';
+      }
+      persist();
+      if (els.torCircuitBtn) {
+        els.torCircuitBtn.classList.toggle('hidden', !activeWs.torProxyEnabled);
+      }
+      renderCircuitList();
+    };
+
+    proxyToggle.addEventListener('change', applyProxy);
+    ruleInput.addEventListener('change', () => {
+      activeWs.torProxyRule = ruleInput.value.trim();
+      persist();
+      if (proxyToggle.checked) applyProxy();
+    });
+
+    els.extensionsList.appendChild(proxyRow);
+    els.extensionsList.appendChild(ruleRow);
+    els.extensionsList.appendChild(statusRow);
+    els.extensionsList.appendChild(shuffleBtn);
+    els.extensionsList.appendChild(circuitBox);
+    renderCircuitList();
+    return;
+  }
+
+  const partitionKey = activeWs.partitionId || activeWs.id;
+  let profileId = activeWs.chromeProfileId || null;
+  if (!profileId && state.chromeProfiles.length > 0) {
+    const matched = state.chromeProfiles.find(
+      p => `chrome-${p.id.replace(/\s+/g, '-').toLowerCase()}` === partitionKey
+    );
+    if (matched) profileId = matched.id;
+  }
+
+  els.extensionsList.innerHTML = '<div class="shortcut-row"><span>Scanning Chrome extensions...</span></div>';
+  const exts = await window.arcAPI.getChromeExtensions(profileId);
+  els.extensionsList.innerHTML = '';
+
+  // Built-in AdBlocker row (works reliably across restarts & YouTube)
+  const adRow = document.createElement('div');
+  adRow.className = 'shortcut-row';
+  const adLabel = document.createElement('span');
+  adLabel.textContent = 'Built-in AdBlocker (YouTube & Web)';
+  const adToggle = document.createElement('input');
+  adToggle.type = 'checkbox';
+  adToggle.className = 'ext-toggle';
+  adToggle.checked = Boolean(activeWs.builtInAdBlock);
+  adToggle.addEventListener('change', async () => {
+    const enabled = adToggle.checked;
+    for (const ws of state.workspaces) {
+      if ((ws.partitionId || ws.id) === partitionKey && !ws.ephemeral) {
+        ws.builtInAdBlock = enabled;
+      }
+    }
+    await window.arcAPI.setWorkspaceAdBlock({
+      partition: `persist:arc-${partitionKey}`,
+      enabled
+    });
+    persist();
+    // Apply immediately to open webviews in this workspace partition
+    for (const ws of state.workspaces) {
+      if ((ws.partitionId || ws.id) !== partitionKey || ws.ephemeral) continue;
+      for (const tab of ws.tabs) {
+        const wv = els.webviewContainer.querySelector(`webview[data-tab-id="${tab.id}"]`);
+        if (wv) {
+          if (enabled) injectAdBlockerIntoWebview(wv);
+          else wv.reload();
+        }
+      }
+    }
+  });
+  adRow.appendChild(adLabel);
+  adRow.appendChild(adToggle);
+  els.extensionsList.appendChild(adRow);
+
+  if (exts.length === 0) {
+    return;
+  }
+
+  activeWs.enabledExtensions = activeWs.enabledExtensions || [];
+
+  for (const ext of exts) {
+    const row = document.createElement('div');
+    row.className = 'shortcut-row';
+    const label = document.createElement('span');
+    label.textContent = `${ext.name} (v${ext.version})`;
+
+    const rightControls = document.createElement('div');
+    rightControls.style.display = 'flex';
+    rightControls.style.alignItems = 'center';
+    rightControls.style.gap = '10px';
+
+    if (ext.popup) {
+      const popupBtn = document.createElement('button');
+      popupBtn.className = 'signin-btn';
+      popupBtn.textContent = 'Open UI';
+      popupBtn.addEventListener('click', async () => {
+        if (!activeWs.enabledExtensions.includes(ext.path)) {
+          activeWs.enabledExtensions.push(ext.path);
+          syncExtensionsAcrossPartition(partitionKey, activeWs.enabledExtensions);
+          persist();
+          toggle.checked = true;
+        }
+        await window.arcAPI.openExtensionPopup({ partition: `persist:arc-${partitionKey}`, extPath: ext.path });
+      });
+      rightControls.appendChild(popupBtn);
+    }
+
+    const toggle = document.createElement('input');
+    toggle.type = 'checkbox';
+    toggle.className = 'ext-toggle';
+    toggle.checked = activeWs.enabledExtensions.includes(ext.path);
+    toggle.addEventListener('change', async () => {
+      if (toggle.checked) {
+        if (!activeWs.enabledExtensions.includes(ext.path)) {
+          activeWs.enabledExtensions.push(ext.path);
+        }
+        const res = await window.arcAPI.loadWorkspaceExtensions({
+          partition: `persist:arc-${partitionKey}`,
+          paths: [ext.path]
+        });
+        if (res?.errors?.length) {
+          label.textContent = `${ext.name} — Error: ${res.errors[0].error}`;
+        }
+      } else {
+        activeWs.enabledExtensions = activeWs.enabledExtensions.filter(p => p !== ext.path);
+        await window.arcAPI.unloadWorkspaceExtension({
+          partition: `persist:arc-${partitionKey}`,
+          extId: ext.id
+        });
+      }
+      syncExtensionsAcrossPartition(partitionKey, activeWs.enabledExtensions);
+      persist();
+    });
+    rightControls.appendChild(toggle);
+    row.appendChild(label);
+    row.appendChild(rightControls);
+    els.extensionsList.appendChild(row);
+  }
+}
+
+function syncExtensionsAcrossPartition(partitionKey, enabledPaths) {
+  for (const ws of state.workspaces) {
+    if ((ws.partitionId || ws.id) === partitionKey && !ws.ephemeral) {
+      ws.enabledExtensions = [...enabledPaths];
+    }
+  }
+}
+
+els.shortcutsResetBtn.addEventListener('click', () => {
+  state.shortcuts = { ...DEFAULT_SHORTCUTS };
+  syncShortcutUI();
+  persist();
+  renderShortcutsModal();
+});
+
+function escapeHtml(str) {
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+// Drag & drop external URLs / links / files:
+// - Left panel (#sidebar / #drop-zone): opens in a new "Default" workspace
+// - Right panel (#main-area): opens as a new sub-tab in the current active workspace
+const mainArea = document.getElementById('main-area');
+const dropZone = document.getElementById('drop-zone');
+
+async function extractDroppedTabs(e) {
+  const tabs = [];
+  if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+    // Snapshot files & paths synchronously before any await clears dataTransfer
+    const fileItems = Array.from(e.dataTransfer.files).map(file => ({
+      name: file.name,
+      filePath: file.path || window.arcAPI.getPathForFile(file)
+    }));
+
+    for (const { name, filePath } of fileItems) {
+      if (!filePath) continue;
+      const lower = filePath.toLowerCase();
+      let targetUrl = 'file:///' + filePath.replace(/\\/g, '/');
+      if (lower.endsWith('.pptx') || lower.endsWith('.ppt')) {
+        const res = await window.arcAPI.convertPptToPdf(filePath);
+        if (res?.ok && res.url) {
+          targetUrl = res.url;
+        }
+      } else if (lower.endsWith('.docx') || lower.endsWith('.doc')) {
+        targetUrl = 'https://www.office.com/launch/word';
+      }
+      tabs.push({ id: `tab-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, name, url: targetUrl });
+    }
+    return tabs;
+  }
+
+  const rawUri = e.dataTransfer.getData('text/uri-list') || '';
+  const rawText = e.dataTransfer.getData('text/plain') || '';
+  const rawHtml = e.dataTransfer.getData('text/html') || '';
+
+  let url = (rawUri + '\n' + rawText)
+    .split(/\r?\n/)
+    .map(l => l.trim())
+    .find(l => /^(https?|file):\/\//i.test(l));
+
+  if (!url && rawHtml) {
+    const match = rawHtml.match(/href=["']((?:https?|file):\/\/[^"']+)["']/i);
+    if (match) url = match[1];
+  }
+
+  if (url) {
+    let tabName = 'New Tab';
+    try {
+      tabName = new URL(url).hostname.replace(/^www\./, '') || url.split('/').pop() || 'New Tab';
+    } catch {}
+    tabs.push({ id: `tab-${Date.now()}`, name: tabName, url });
+  }
+  return tabs;
+}
+
+async function handleDrop(e, createNewWorkspace) {
+  mainArea.classList.remove('drop-active');
+  els.workspaceList.classList.remove('drop-active');
+  dropZone.classList.remove('drop-active');
+  document.body.classList.remove('dragging-external');
+  const types = e.dataTransfer?.types || [];
+  if (types.includes('application/x-arc-tab') || types.includes('application/x-arc-workspace')) return;
+
+  e.preventDefault();
+  e.stopPropagation();
+  const droppedTabs = await extractDroppedTabs(e);
+  if (droppedTabs.length === 0) return;
+
+  let targetWs;
+  if (createNewWorkspace) {
+    targetWs = { id: `ws-${Date.now()}`, name: 'Default', email: '', tabs: [] };
+    state.workspaces.push(targetWs);
+    state.activeWorkspaceId = targetWs.id;
+  } else {
+    targetWs = state.workspaces.find(w => w.id === state.activeWorkspaceId);
+    if (!targetWs) {
+      targetWs = { id: `ws-${Date.now()}`, name: 'Default', email: '', tabs: [] };
+      state.workspaces.push(targetWs);
+      state.activeWorkspaceId = targetWs.id;
+    }
+  }
+
+  for (const t of droppedTabs) {
+    targetWs.tabs.push(t);
+    activateTab(targetWs, t.id);
+  }
+  persist();
+  render();
+}
+
+window.addEventListener('dragenter', (e) => {
+  const types = e.dataTransfer?.types || [];
+  // Let webview handle file uploads directly when dragging files over it;
+  // only disable webview pointer-events for URL/link drops.
+  if (!types.includes('application/x-arc-tab') && !types.includes('application/x-arc-workspace') && !types.includes('Files')) {
+    document.body.classList.add('dragging-external');
+  }
+});
+
+window.addEventListener('dragend', () => {
+  document.body.classList.remove('dragging-external');
+  mainArea.classList.remove('drop-active');
+  els.workspaceList.classList.remove('drop-active');
+  dropZone.classList.remove('drop-active');
+});
+
+[
+  { el: els.workspaceList, newWs: true },
+  { el: dropZone, newWs: true },
+  { el: mainArea, newWs: false }
+].forEach(({ el, newWs }) => {
+  el.addEventListener('dragover', (e) => {
+    const types = e.dataTransfer?.types || [];
+    if (types.includes('application/x-arc-tab') || types.includes('application/x-arc-workspace')) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+    el.classList.add('drop-active');
+  });
+
+  el.addEventListener('dragleave', (e) => {
+    if (!el.contains(e.relatedTarget)) {
+      el.classList.remove('drop-active');
+    }
+  });
+
+  el.addEventListener('drop', (e) => handleDrop(e, newWs));
+});
+
+function startCircleToSearch() {
+  const existing = document.querySelector('.lens-overlay');
+  if (existing) {
+    if (existing._cleanup) existing._cleanup();
+    else existing.remove();
+    return;
+  }
+
+  const overlay = document.createElement('div');
+  overlay.className = 'lens-overlay';
+  const hint = document.createElement('div');
+  hint.className = 'lens-hint';
+  hint.textContent = 'Drag to search on Lens (Press any key to cancel)';
+  overlay.appendChild(hint);
+
+  const box = document.createElement('div');
+  box.className = 'lens-selection hidden';
+  overlay.appendChild(box);
+  document.body.appendChild(overlay);
+
+  let startX = 0;
+  let startY = 0;
+  let dragging = false;
+
+  const cleanup = () => {
+    window.removeEventListener('keydown', onAnyKey, true);
+    overlay.remove();
+  };
+  overlay._cleanup = cleanup;
+
+  const onAnyKey = (ev) => {
+    if (['Control', 'Shift', 'Alt', 'Meta'].includes(ev.key)) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    cleanup();
+  };
+  setTimeout(() => {
+    if (document.body.contains(overlay)) {
+      window.addEventListener('keydown', onAnyKey, true);
+    }
+  }, 150);
+
+  overlay.addEventListener('mousedown', (e) => {
+    dragging = true;
+    startX = e.clientX;
+    startY = e.clientY;
+    box.classList.remove('hidden');
+    box.style.left = `${startX}px`;
+    box.style.top = `${startY}px`;
+    box.style.width = '0px';
+    box.style.height = '0px';
+  });
+
+  overlay.addEventListener('mousemove', (e) => {
+    if (!dragging) return;
+    const x = Math.min(startX, e.clientX);
+    const y = Math.min(startY, e.clientY);
+    const w = Math.abs(e.clientX - startX);
+    const h = Math.abs(e.clientY - startY);
+    box.style.left = `${x}px`;
+    box.style.top = `${y}px`;
+    box.style.width = `${w}px`;
+    box.style.height = `${h}px`;
+  });
+
+  overlay.addEventListener('mouseup', async (e) => {
+    if (!dragging) return;
+    dragging = false;
+    const rect = {
+      x: Math.round(Math.min(startX, e.clientX)),
+      y: Math.round(Math.min(startY, e.clientY)),
+      width: Math.round(Math.abs(e.clientX - startX)),
+      height: Math.round(Math.abs(e.clientY - startY))
+    };
+    cleanup();
+
+    if (rect.width < 10 || rect.height < 10) return;
+
+    await window.arcAPI.captureRegion(rect);
+    openSignInTab('Google Lens', 'lens.google.com', 'https://lens.google.com/');
+
+    // Auto-paste the captured image into Google Lens once loaded
+    setTimeout(() => {
+      const wv = getActiveWebview();
+      if (!wv) return;
+      const doPaste = () => {
+        try { wv.focus(); wv.paste(); } catch {}
+      };
+      if (wv.isLoading()) {
+        wv.addEventListener('did-finish-load', () => setTimeout(doPaste, 400), { once: true });
+      } else {
+        setTimeout(doPaste, 250);
+      }
+    }, 100);
+  });
+}
+
+function injectAdBlockerIntoWebview(wv) {
+  wv.insertCSS(`
+    ins.adsbygoogle,
+    .adsbygoogle,
+    [id^="google_ads_"],
+    [id^="div-gpt-ad"],
+    [data-ad-slot],
+    [data-google-query-id],
+    iframe[src*="doubleclick.net"],
+    iframe[src*="googlesyndication.com"],
+    iframe[src*="googleadservices.com"],
+    ytd-ad-slot-renderer,
+    ytd-in-feed-ad-layout-renderer,
+    #masthead-ad,
+    .ytp-ad-overlay-container,
+    ytd-player-legacy-desktop-watch-ads-renderer {
+      display: none !important;
+      visibility: hidden !important;
+      height: 0 !important;
+      min-height: 0 !important;
+    }
+  `).catch(() => {});
+
+  const url = wv.getURL() || '';
+  if (!url.includes('youtube.com')) return;
+  wv.executeJavaScript(`
+    (() => {
+      if (window.__arcYtAdSkipper) return;
+      window.__arcYtAdSkipper = setInterval(() => {
+        const skipBtns = document.querySelectorAll(
+          '.ytp-ad-skip-button, .ytp-skip-ad-button, .ytp-ad-skip-button-modern, .ytp-ad-skip-button-slot button, button[id^="skip-button"]'
+        );
+        skipBtns.forEach(btn => {
+          btn.click();
+          btn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+        });
+        const adShowing = document.querySelector('.ad-showing, .ad-interrupting');
+        const video = document.querySelector('video.html5-main-video, .ad-showing video');
+        if (adShowing && video) {
+          if (!window.__arcAdMuted) {
+            window.__arcAdPrevMuted = video.muted;
+            window.__arcAdMuted = true;
+          }
+          video.muted = true;
+          if (isFinite(video.duration) && video.duration > 0.5) {
+            video.currentTime = Math.max(0, video.duration - 0.1);
+          }
+          video.playbackRate = 16;
+        } else if (video && window.__arcAdMuted) {
+          video.playbackRate = 1;
+          video.muted = Boolean(window.__arcAdPrevMuted);
+          window.__arcAdMuted = false;
+        }
+      }, 250);
+    })();
+  `).catch(() => {});
+}
+
+function attachYouTubeAdSkipper(wv, ws) {
+  if (!ws || ws.ephemeral) return;
+  const run = () => {
+    if (!ws.builtInAdBlock) return;
+    injectAdBlockerIntoWebview(wv);
+  };
+  wv.addEventListener('dom-ready', run);
+  wv.addEventListener('did-navigate-in-page', run);
+}
+
+function closeSelectionMenu() {
+  const existing = document.querySelector('.selection-menu');
+  if (existing) existing.remove();
+}
+
+document.addEventListener('mousedown', (e) => {
+  if (!e.target.closest('.selection-menu')) closeSelectionMenu();
+});
+
+function showSelectionMenu(text, clientX, clientY) {
+  if (!text) return;
+  closeSelectionMenu();
+
+  const menu = document.createElement('div');
+  menu.className = 'selection-menu';
+  const left = Math.min(clientX + 8, window.innerWidth - 150);
+  const top = Math.max(8, Math.min(clientY + 6, window.innerHeight - 44));
+  menu.style.left = `${left}px`;
+  menu.style.top = `${top}px`;
+
+  const searchBtn = document.createElement('button');
+  searchBtn.textContent = 'Search';
+  searchBtn.addEventListener('click', () => {
+    closeSelectionMenu();
+    const query = `what is ${text}`;
+    const url = `https://www.google.com/search?q=${encodeURIComponent(query)}`;
+
+    const activeWs = state.workspaces.find(w => w.id === state.activeWorkspaceId);
+    if (!activeWs) return;
+
+    const newTab = { id: `tab-${Date.now()}`, name: `Search: ${text.slice(0, 18)}`, url };
+    activeWs.tabs.push(newTab);
+    activateTab(activeWs, newTab.id);
+    persist();
+    render();
+  });
+
+  const copyBtn = document.createElement('button');
+  copyBtn.textContent = 'Copy';
+  copyBtn.addEventListener('click', () => {
+    navigator.clipboard.writeText(text).catch(() => {});
+    closeSelectionMenu();
+  });
+
+  menu.appendChild(searchBtn);
+  menu.appendChild(copyBtn);
+  document.body.appendChild(menu);
+}
+
+window.arcAPI.onWebviewSelection((data) => {
+  showSelectionMenu(data.text, data.x, data.y);
+});
+
+window.arcAPI.onWebviewSearch((text) => {
+  if (!text) return;
+  const query = `what is ${text}`;
+  const url = `https://www.google.com/search?q=${encodeURIComponent(query)}`;
+  const activeWs = state.workspaces.find(w => w.id === state.activeWorkspaceId);
+  if (!activeWs) return;
+  const newTab = { id: `tab-${Date.now()}`, name: `Search: ${text.slice(0, 18)}`, url };
+  activeWs.tabs.push(newTab);
+  activateTab(activeWs, newTab.id);
+  persist();
+  render();
+});
+
+function attachSelectionMenu(wv) {
+  wv.addEventListener('dom-ready', () => {
+    wv.executeJavaScript(`
+      (() => {
+        if (window.__arcSelAttached) return;
+        window.__arcSelAttached = true;
+        const sendSel = () => {
+          const sel = window.getSelection();
+          const text = sel ? sel.toString().trim() : '';
+          if (!text) {
+            console.log('__ARC_SEL_CLEAR__');
+            return;
+          }
+          const range = sel.getRangeAt(0);
+          const rect = range.getBoundingClientRect();
+          console.log('__ARC_SEL__:' + JSON.stringify({
+            text: text.slice(0, 500),
+            x: rect.right,
+            y: rect.bottom
+          }));
+        };
+        document.addEventListener('mouseup', () => setTimeout(sendSel, 20));
+        document.addEventListener('keyup', (e) => {
+          if (e.shiftKey) setTimeout(sendSel, 20);
+        });
+      })();
+    `).catch(() => {});
+  });
+
+  wv.addEventListener('console-message', (e) => {
+    if (e.message === '__ARC_SEL_CLEAR__') {
+      closeSelectionMenu();
+      return;
+    }
+    if (!e.message.startsWith('__ARC_SEL__:')) return;
+    try {
+      const payload = JSON.parse(e.message.slice('__ARC_SEL__:'.length));
+      if (!payload.text) return;
+      const wvRect = wv.getBoundingClientRect();
+      showSelectionMenu(payload.text, wvRect.left + payload.x, wvRect.top + payload.y);
+    } catch {}
+  });
+}
+
+let stickyCleanup = null;
+
+function renderStickyNote(tab) {
+  if (stickyCleanup) {
+    stickyCleanup();
+    stickyCleanup = null;
+  }
+  const existing = document.querySelector('.sticky-note');
+  if (existing) existing.remove();
+
+  if (!tab || !tab.stickyNote || !tab.stickyNote.visible) {
+    syncShortcutsPausedState();
+    return;
+  }
+  const noteData = tab.stickyNote;
+  if (!Array.isArray(noteData.tasks)) noteData.tasks = [];
+
+  const note = document.createElement('div');
+  note.className = 'sticky-note';
+  note.style.left = `${noteData.x}px`;
+  note.style.top = `${noteData.y}px`;
+  if (noteData.width) note.style.width = `${noteData.width}px`;
+  if (noteData.height) note.style.height = `${noteData.height}px`;
+
+  const applyNoteScale = (w, h) => {
+    const scale = Math.max(0.95, Math.min(1.85, Math.min(w / 270, h / 240)));
+    note.style.setProperty('--note-scale', scale.toFixed(2));
+  };
+  applyNoteScale(noteData.width || 270, noteData.height || 240);
+
+  let onNoteResize = null;
+  const resizeObserver = new ResizeObserver((entries) => {
+    for (const entry of entries) {
+      const { width, height } = entry.target.getBoundingClientRect();
+      if (width && height) applyNoteScale(width, height);
+      if (onNoteResize) onNoteResize();
+    }
+  });
+  resizeObserver.observe(note);
+
+  // Save resized dimensions when user drags the bottom-right corner
+  note.addEventListener('mouseup', () => {
+    const rect = note.getBoundingClientRect();
+    if (rect.width && rect.height && (rect.width !== noteData.width || rect.height !== noteData.height)) {
+      noteData.width = Math.round(rect.width);
+      noteData.height = Math.round(rect.height);
+      persist();
+    }
+  });
+
+  const header = document.createElement('div');
+  header.className = 'sticky-header';
+  header.innerHTML = `<span>Notes</span>`;
+  const closeBtn = document.createElement('button');
+  closeBtn.className = 'sticky-close';
+  closeBtn.textContent = '✕';
+  closeBtn.addEventListener('click', () => {
+    noteData.visible = false;
+    persist();
+    note.remove();
+  });
+  header.appendChild(closeBtn);
+
+  // Draggable header
+  let dragging = false;
+  let offsetX = 0;
+  let offsetY = 0;
+  header.addEventListener('mousedown', (e) => {
+    if (e.target === closeBtn) return;
+    dragging = true;
+    offsetX = e.clientX - noteData.x;
+    offsetY = e.clientY - noteData.y;
+    e.preventDefault();
+  });
+  const onMove = (e) => {
+    if (!dragging) return;
+    noteData.x = Math.max(8, Math.min(window.innerWidth - 280, e.clientX - offsetX));
+    noteData.y = Math.max(50, Math.min(window.innerHeight - 100, e.clientY - offsetY));
+    note.style.left = `${noteData.x}px`;
+    note.style.top = `${noteData.y}px`;
+  };
+  const onUp = () => {
+    if (!dragging) return;
+    dragging = false;
+    persist();
+  };
+  window.addEventListener('mousemove', onMove);
+  window.addEventListener('mouseup', onUp);
+  stickyCleanup = () => {
+    window.removeEventListener('mousemove', onMove);
+    window.removeEventListener('mouseup', onUp);
+    resizeObserver.disconnect();
+  };
+
+  const tasksWrap = document.createElement('div');
+  tasksWrap.className = 'sticky-tasks-wrap';
+
+  const tasksEl = document.createElement('div');
+  tasksEl.className = 'sticky-tasks';
+
+  const scrollRail = document.createElement('div');
+  scrollRail.className = 'sticky-scroll-rail hidden';
+  const upBtn = document.createElement('button');
+  upBtn.className = 'sticky-scroll-btn invisible';
+  upBtn.title = 'Scroll up';
+  upBtn.innerHTML = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m18 15-6-6-6 6"/></svg>';
+  const downBtn = document.createElement('button');
+  downBtn.className = 'sticky-scroll-btn invisible';
+  downBtn.title = 'More tasks below';
+  downBtn.innerHTML = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>';
+
+  const syncScrollIndicators = () => {
+    const hasOverflow = tasksEl.scrollHeight > tasksEl.clientHeight + 2;
+    scrollRail.classList.toggle('hidden', !hasOverflow);
+    if (hasOverflow) {
+      upBtn.classList.toggle('invisible', tasksEl.scrollTop <= 2);
+      downBtn.classList.toggle('invisible', tasksEl.scrollTop + tasksEl.clientHeight >= tasksEl.scrollHeight - 2);
+    }
+  };
+  onNoteResize = syncScrollIndicators;
+  upBtn.addEventListener('click', () => tasksEl.scrollBy({ top: -60, behavior: 'smooth' }));
+  downBtn.addEventListener('click', () => tasksEl.scrollBy({ top: 60, behavior: 'smooth' }));
+  tasksEl.addEventListener('scroll', syncScrollIndicators);
+  scrollRail.appendChild(upBtn);
+  scrollRail.appendChild(downBtn);
+
+  for (const task of noteData.tasks) {
+    const row = document.createElement('div');
+    row.className = `sticky-task ${task.important ? 'important' : ''}`;
+
+    const check = document.createElement('button');
+    check.className = `sticky-check ${task.done ? 'done' : ''}`;
+    check.textContent = task.done ? '✓' : '';
+    check.addEventListener('click', () => {
+      task.done = !task.done;
+      persist();
+      renderStickyNote(tab);
+    });
+
+    const textSpan = document.createElement('span');
+    textSpan.className = `sticky-text ${task.done ? 'done' : ''}`;
+    textSpan.textContent = task.text;
+
+    const actions = document.createElement('div');
+    actions.className = 'sticky-task-actions';
+
+    const starBtn = document.createElement('button');
+    starBtn.className = `sticky-task-btn star ${task.important ? 'active' : ''}`;
+    starBtn.innerHTML = task.important
+      ? '<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.8"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>'
+      : '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>';
+    starBtn.title = 'Mark as important';
+    starBtn.addEventListener('click', () => {
+      task.important = !task.important;
+      persist();
+      renderStickyNote(tab);
+    });
+
+    const editBtn = document.createElement('button');
+    editBtn.className = 'sticky-task-btn edit';
+    editBtn.innerHTML = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>';
+    editBtn.title = 'Edit task';
+    editBtn.addEventListener('click', () => {
+      const input = document.createElement('input');
+      input.type = 'text';
+      input.className = 'sticky-add-input';
+      input.value = task.text;
+      textSpan.replaceWith(input);
+      input.focus();
+      const save = () => {
+        const val = input.value.trim();
+        if (val) task.text = val;
+        persist();
+        renderStickyNote(tab);
+      };
+      input.addEventListener('blur', save);
+      input.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter') save();
+        if (ev.key === 'Escape') renderStickyNote(tab);
+      });
+    });
+
+    const delBtn = document.createElement('button');
+    delBtn.className = 'sticky-task-btn del';
+    delBtn.innerHTML = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>';
+    delBtn.title = 'Delete task';
+    delBtn.addEventListener('click', () => {
+      noteData.tasks = noteData.tasks.filter(t => t.id !== task.id);
+      persist();
+      renderStickyNote(tab);
+    });
+
+    actions.appendChild(starBtn);
+    actions.appendChild(editBtn);
+    actions.appendChild(delBtn);
+
+    row.appendChild(check);
+    row.appendChild(textSpan);
+    row.appendChild(actions);
+    tasksEl.appendChild(row);
+  }
+
+  tasksWrap.appendChild(tasksEl);
+  tasksWrap.appendChild(scrollRail);
+
+  const foldSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  foldSvg.setAttribute('class', 'sticky-fold-svg');
+  foldSvg.setAttribute('viewBox', '0 0 78 64');
+  foldSvg.innerHTML = `
+    <defs>
+      <linearGradient id="stickyOrangeFoldGrad" x1="1" y1="1" x2="0" y2="0">
+        <stop offset="0%" stop-color="#e07000"/>
+        <stop offset="45%" stop-color="#ffa11f"/>
+        <stop offset="85%" stop-color="#ffc94d"/>
+        <stop offset="100%" stop-color="#ffe58f"/>
+      </linearGradient>
+    </defs>
+    <path d="M 78 8 C 62 28, 38 48, 10 64 C 24 46, 22 26, 27 16 C 31 9, 41 9, 78 8 Z" fill="url(#stickyOrangeFoldGrad)"/>
+  `;
+
+  const backing = document.createElement('div');
+  backing.className = 'sticky-backing';
+
+  const pinSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  pinSvg.setAttribute('class', 'sticky-pin-svg');
+  pinSvg.setAttribute('viewBox', '0 0 38 42');
+  pinSvg.innerHTML = `
+    <defs>
+      <radialGradient id="pinTopGrad" cx="35%" cy="30%" r="70%">
+        <stop offset="0%" stop-color="#ffc4f0"/>
+        <stop offset="45%" stop-color="#f86fd0"/>
+        <stop offset="100%" stop-color="#b8288b"/>
+      </radialGradient>
+      <linearGradient id="pinStemGrad" x1="0" y1="0" x2="1" y2="0">
+        <stop offset="0%" stop-color="#c8329a"/>
+        <stop offset="45%" stop-color="#ff9ee5"/>
+        <stop offset="100%" stop-color="#a8207d"/>
+      </linearGradient>
+      <linearGradient id="pinNeedleGrad" x1="0" y1="0" x2="1" y2="0">
+        <stop offset="0%" stop-color="#9ca3af"/>
+        <stop offset="50%" stop-color="#f9fafb"/>
+        <stop offset="100%" stop-color="#6b7280"/>
+      </linearGradient>
+    </defs>
+    <ellipse cx="19" cy="39" rx="3.5" ry="1.4" fill="rgba(120, 50, 0, 0.35)"/>
+    <polygon points="16.5,27 21.5,27 19,39" fill="url(#pinNeedleGrad)"/>
+    <ellipse cx="19" cy="23" rx="12" ry="6.2" fill="rgba(150, 20, 100, 0.35)"/>
+    <ellipse cx="19" cy="22" rx="12" ry="6" fill="url(#pinTopGrad)"/>
+    <path d="M 12.5 20.5 L 14.2 11 L 23.8 11 L 25.5 20.5 Z" fill="url(#pinStemGrad)"/>
+    <ellipse cx="19" cy="10" rx="9.5" ry="6.2" fill="url(#pinTopGrad)"/>
+    <ellipse cx="16.2" cy="7.8" rx="3.6" ry="1.8" fill="rgba(255, 255, 255, 0.55)" transform="rotate(-15 16.2 7.8)"/>
+  `;
+
+  const paper = document.createElement('div');
+  paper.className = 'sticky-paper';
+
+  const paperContent = document.createElement('div');
+  paperContent.className = 'sticky-paper-content';
+
+  const addInput = document.createElement('input');
+  addInput.type = 'text';
+  addInput.className = 'sticky-add-input';
+  addInput.placeholder = '+ Add a task (Enter)';
+  const commitNewTask = () => {
+    const val = addInput.value.trim();
+    if (!val) return;
+    noteData.tasks.push({ id: `st-${Date.now()}`, text: val, done: false, important: false });
+    addInput.value = '';
+    persist();
+    renderStickyNote(tab);
+  };
+  addInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') commitNewTask();
+  });
+  addInput.addEventListener('blur', commitNewTask);
+
+  paperContent.appendChild(header);
+  paperContent.appendChild(tasksWrap);
+  paperContent.appendChild(addInput);
+  paper.appendChild(paperContent);
+  paper.appendChild(foldSvg);
+
+  note.appendChild(backing);
+  note.appendChild(pinSvg);
+  note.appendChild(paper);
+  document.body.appendChild(note);
+  requestAnimationFrame(syncScrollIndicators);
+}
+
+init();

@@ -1,0 +1,17 @@
+{
+  "name": "arc-ai-workspace",
+  "version": "1.0.0",
+  "description": "Unified AI Workspace - All your AI tools, profiles, and tabs in one distraction-free window",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron ."
+  },
+  "devDependencies": {
+    "electron": "^35.0.0"
+  },
+  "dependencies": {
+    "jszip": "^3.10.2",
+    "mammoth": "^1.13.1",
+    "pdfjs-dist": "^5.6.205"
+  }
+}
