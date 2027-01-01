@@ -6,6 +6,7 @@ contextBridge.exposeInMainWorld('arcAPI', {
   loadWorkspaceExtensions: (payload) => ipcRenderer.invoke('load-workspace-extensions', payload),
   unloadWorkspaceExtension: (payload) => ipcRenderer.invoke('unload-workspace-extension', payload),
   setWorkspaceAdBlock: (payload) => ipcRenderer.invoke('set-workspace-adblock', payload),
+  getAdBlockCosmetics: (url) => ipcRenderer.invoke('get-adblock-cosmetics', url),
   setAnonymousProxy: (payload) => ipcRenderer.invoke('set-anonymous-proxy', payload),
   newTorCircuit: (partition) => ipcRenderer.invoke('new-tor-circuit', partition),
   getTorCircuit: () => ipcRenderer.invoke('get-tor-circuit'),

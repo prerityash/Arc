@@ -5,6 +5,8 @@ const os = require('os');
 const { execFile, spawn } = require('child_process');
 const crypto = require('crypto');
 const net = require('net');
+const { FiltersEngine, Request } = require('@ghostery/adblocker');
+const { parse: parseDomain } = require('tldts-experimental');
 
 const gotTheLock = app.requestSingleInstanceLock();
 if (!gotTheLock) {
@@ -169,6 +171,70 @@ function resolveExtensionName(extDir, rawName) {
 }
 
 const adBlockPartitions = new Map();
+const adBlockSessions = new Set();
+let adBlockerEngine = null;
+let adBlockerInitPromise = null;
+
+function mapElectronResourceType(rt) {
+  switch (rt) {
+    case 'mainFrame': return 'main_frame';
+    case 'subFrame': return 'sub_frame';
+    case 'stylesheet': return 'stylesheet';
+    case 'script': return 'script';
+    case 'image': return 'image';
+    case 'font': return 'font';
+    case 'object': return 'object';
+    case 'xhr': return 'xmlhttprequest';
+    case 'ping': return 'ping';
+    case 'cspReport': return 'csp_report';
+    case 'media': return 'media';
+    case 'webSocket': return 'websocket';
+    default: return 'other';
+  }
+}
+
+function getAdBlockerCachePath() {
+  return path.join(app.getPath('userData'), 'adblocker-engine-full.bin');
+}
+
+function initAdBlockerEngine() {
+  if (adBlockerEngine) return Promise.resolve(adBlockerEngine);
+  if (adBlockerInitPromise) return adBlockerInitPromise;
+
+  const cachePath = getAdBlockerCachePath();
+  let cacheAgeMs = Infinity;
+  if (fs.existsSync(cachePath)) {
+    try {
+      const stat = fs.statSync(cachePath);
+      cacheAgeMs = Date.now() - stat.mtimeMs;
+      adBlockerEngine = FiltersEngine.deserialize(fs.readFileSync(cachePath));
+    } catch {
+      adBlockerEngine = null;
+    }
+  }
+
+  // If fresh cache loaded (< 3 days), keep using it synchronously
+  if (adBlockerEngine && cacheAgeMs < 3 * 24 * 60 * 60 * 1000) {
+    return Promise.resolve(adBlockerEngine);
+  }
+
+  adBlockerInitPromise = (async () => {
+    try {
+      const engine = await FiltersEngine.fromPrebuiltFull(fetch);
+      adBlockerEngine = engine;
+      try {
+        fs.writeFileSync(cachePath, engine.serialize());
+      } catch {}
+    } catch (err) {
+      console.error('Failed to update adblocker engine:', err.message);
+    } finally {
+      adBlockerInitPromise = null;
+    }
+    return adBlockerEngine;
+  })();
+
+  return adBlockerInitPromise;
+}
 
 const AD_BLOCK_PATTERNS = [
   'doubleclick.net',
@@ -206,7 +272,33 @@ const AD_BLOCK_PATTERNS = [
   'popads.net',
   'popcash.net',
   'propellerads.com',
+  'monetag.com',
+  'hilltopads.com',
   'adsterra.com',
+  'ad-maven.com',
+  'admaven.com',
+  'richpush.co',
+  'richads.com',
+  'evadav.com',
+  'galaksion.com',
+  'clickadu.com',
+  'clickaine.com',
+  'onclkds.com',
+  'oclasrv.com',
+  'tsyndicate.com',
+  'realsrv.com',
+  'trafficstars.com',
+  'popmyads.com',
+  'a-ads.com',
+  'coinzilla.com',
+  'bitmedia.io',
+  'cointraffic.io',
+  'setupad.com',
+  'ezoic.net',
+  'vdo.ai',
+  'primis.tech',
+  'connatix.com',
+  'teads.tv',
   'exoclick.com',
   'trafficjunky.net',
   'juicyads.com',
@@ -223,9 +315,37 @@ const AD_BLOCK_PATTERNS = [
   'hotjar.com',
   'clarity.ms',
   'yandex.ru/ads',
+  'an.yandex.ru',
+  'mc.yandex.ru',
   '/pagead/',
-  '/adserver/'
+  '/adserver/',
+  '/inpagepush',
+  '/popunder'
 ];
+
+function matchAdRequest(url, sourceUrl = '', resourceType = 'other') {
+  const lower = (url || '').toLowerCase();
+  if (adBlockerEngine) {
+    try {
+      const req = Request.fromRawDetails({
+        url,
+        sourceUrl: sourceUrl || '',
+        type: mapElectronResourceType(resourceType)
+      });
+      const res = adBlockerEngine.match(req);
+      if (res.redirect && res.redirect.dataUrl) {
+        return { blocked: true, redirectURL: res.redirect.dataUrl };
+      }
+      if (res.match) {
+        return { blocked: true };
+      }
+    } catch {}
+  }
+  if (AD_BLOCK_PATTERNS.some(pat => lower.includes(pat))) {
+    return { blocked: true };
+  }
+  return { blocked: false };
+}
 
 function checkPortOpen(host, port, timeoutMs = 800) {
   return new Promise((resolve) => {
@@ -402,8 +522,15 @@ async function detectTorProxyRule(customRule) {
 
 function setAdBlockForPartition(partition, enabled) {
   if (!partition) return;
-  adBlockPartitions.set(partition, Boolean(enabled));
+  const isEnabled = Boolean(enabled);
+  adBlockPartitions.set(partition, isEnabled);
   const ses = session.fromPartition(partition);
+  if (isEnabled) {
+    adBlockSessions.add(ses);
+    initAdBlockerEngine();
+  } else {
+    adBlockSessions.delete(ses);
+  }
   if (ses.__arcAdBlockHooked) return;
   ses.__arcAdBlockHooked = true;
 
@@ -412,9 +539,12 @@ function setAdBlockForPartition(partition, enabled) {
       callback({ cancel: false });
       return;
     }
-    const url = details.url.toLowerCase();
-    const blocked = AD_BLOCK_PATTERNS.some(pat => url.includes(pat));
-    callback({ cancel: blocked });
+    const result = matchAdRequest(details.url, details.referrer || details.initiator || '', details.resourceType);
+    if (result.redirectURL) {
+      callback({ redirectURL: result.redirectURL });
+    } else {
+      callback({ cancel: result.blocked });
+    }
   });
 }
 
@@ -625,6 +755,24 @@ app.whenReady().then(async () => {
     setAdBlockForPartition(partition, enabled);
     return true;
   });
+  ipcMain.handle('get-adblock-cosmetics', (_event, pageUrl) => {
+    if (!adBlockerEngine || !pageUrl || !/^https?:/i.test(pageUrl)) {
+      return { styles: '' };
+    }
+    try {
+      const parsed = parseDomain(pageUrl);
+      const cos = adBlockerEngine.getCosmeticsFilters({
+        url: pageUrl,
+        hostname: parsed.hostname || '',
+        domain: parsed.domain || '',
+        getInjectionRules: false,
+        getExtendedRules: true
+      });
+      return { styles: cos.styles || '' };
+    } catch {
+      return { styles: '' };
+    }
+  });
   ipcMain.handle('set-anonymous-proxy', async (_event, { partition, enabled, proxyRule }) => {
     if (!partition) return { ok: false, error: 'Missing partition' };
     const ses = session.fromPartition(partition);
@@ -790,6 +938,8 @@ app.whenReady().then(async () => {
     }
   });
 
+  initAdBlockerEngine();
+
   const cfg = loadConfig();
   if (cfg?.workspaces) {
     for (const ws of cfg.workspaces) {
@@ -821,10 +971,8 @@ app.whenReady().then(async () => {
 
   app.on('web-contents-created', (_event, contents) => {
     if (contents.getType() === 'webview') {
-      contents.setWindowOpenHandler(({ url }) => {
-        if (!url || url === 'about:blank') return { action: 'allow' };
-        // Keep OAuth / sign-in popups working normally
-        const lower = url.toLowerCase();
+      contents.setWindowOpenHandler(({ url, frameName, referrer }) => {
+        const lower = (url || '').toLowerCase();
         const isAuthPopup =
           lower.includes('accounts.google.com') ||
           lower.includes('login.microsoftonline.com') ||
@@ -833,6 +981,18 @@ app.whenReady().then(async () => {
           lower.includes('github.com/login/oauth') ||
           lower.includes('auth0.com');
         if (isAuthPopup) return { action: 'allow' };
+
+        const adBlockOn = adBlockSessions.has(contents.session);
+        if (!url || url === 'about:blank') {
+          return adBlockOn ? { action: 'deny' } : { action: 'allow' };
+        }
+
+        if (adBlockOn) {
+          const check = matchAdRequest(url, referrer?.url || contents.getURL() || '', 'mainFrame');
+          if (check.blocked) {
+            return { action: 'deny' };
+          }
+        }
 
         if (/^(https?|file):\/\//i.test(url)) {
           const win = mainWindow || BrowserWindow.getAllWindows()[0];

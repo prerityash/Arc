@@ -10,6 +10,7 @@
     "electron": "^35.0.0"
   },
   "dependencies": {
+    "@ghostery/adblocker": "^2.20.7",
     "jszip": "^3.10.2",
     "mammoth": "^1.13.1",
     "pdfjs-dist": "^5.6.205"

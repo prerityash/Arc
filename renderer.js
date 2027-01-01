@@ -1965,6 +1965,12 @@ function injectAdBlockerIntoWebview(wv) {
     iframe[src*="doubleclick.net"],
     iframe[src*="googlesyndication.com"],
     iframe[src*="googleadservices.com"],
+    iframe[src*="adsterra"],
+    iframe[src*="propeller"],
+    iframe[src*="monetag"],
+    iframe[src*="hilltopads"],
+    iframe[src*="exoclick"],
+    iframe[src*="admaven"],
     ytd-ad-slot-renderer,
     ytd-in-feed-ad-layout-renderer,
     #masthead-ad,
@@ -1978,6 +1984,86 @@ function injectAdBlockerIntoWebview(wv) {
   `).catch(() => {});
 
   const url = wv.getURL() || '';
+  if (url && /^https?:/i.test(url)) {
+    window.arcAPI.getAdBlockCosmetics(url).then((cos) => {
+      if (cos?.styles) {
+        wv.insertCSS(cos.styles).catch(() => {});
+      }
+    }).catch(() => {});
+  }
+
+  // Block in-page push prompts, popunder window.open traps, and floating scam/promo popup cards
+  wv.executeJavaScript(`
+    (() => {
+      if (!window.__arcPopupGuard) {
+        window.__arcPopupGuard = true;
+        try {
+          if (window.Notification) {
+            window.Notification.requestPermission = () => Promise.resolve('denied');
+          }
+        } catch {}
+        try {
+          const origOpen = window.open;
+          window.open = function(targetUrl, ...rest) {
+            const u = String(targetUrl || '').toLowerCase();
+            if (!u || u === 'about:blank' || /popunder|adclick|doubleclick|monetag|propeller|hilltop|adsterra|clickadu|tsyndicate|realsrv/.test(u)) {
+              return null;
+            }
+            return origOpen.call(this, targetUrl, ...rest);
+          };
+        } catch {}
+
+        const AD_TEXT_RE = /\\b(free vpn|download now and browse privately|your (pc|computer|device|system) is|allow notifications|click allow to|update your browser|flash player is out|sponsored ad)\\b/i;
+        const AD_SRC_RE = /(doubleclick|googlesyndication|adservice|adsterra|propeller|monetag|hilltop|admaven|richpush|richads|evadav|galaksion|clickadu|exoclick|tsyndicate|realsrv|trafficstars|popads|popcash|a-ads|inpagepush|popunder)/i;
+
+        const cleanPopups = () => {
+          const vw = window.innerWidth || 1200;
+          const vh = window.innerHeight || 800;
+
+          document.querySelectorAll('iframe').forEach((f) => {
+            const src = f.getAttribute('src') || '';
+            if (AD_SRC_RE.test(src)) {
+              f.remove();
+              return;
+            }
+            const st = getComputedStyle(f);
+            if (st.position === 'fixed') {
+              const r = f.getBoundingClientRect();
+              const z = parseInt(st.zIndex, 10) || 0;
+              if (z >= 999 && r.width > 0 && r.height > 0 && r.width <= 460 && r.height <= 360) {
+                f.style.setProperty('display', 'none', 'important');
+              }
+            }
+          });
+
+          const candidates = document.querySelectorAll('body > *, html > *');
+          candidates.forEach((el) => {
+            if (!el || el.nodeType !== 1) return;
+            const tag = el.tagName;
+            if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'LINK' || tag === 'BODY' || tag === 'HEAD') return;
+            const st = getComputedStyle(el);
+            if (st.position !== 'fixed') return;
+            const z = parseInt(st.zIndex, 10) || 0;
+            if (z < 999) return;
+            const r = el.getBoundingClientRect();
+            if (r.width <= 0 || r.height <= 0) return;
+            if (r.width > vw * 0.65 && r.height > vh * 0.65) return;
+
+            const txt = ((el.textContent || '') + ' ' + (el.shadowRoot ? el.shadowRoot.textContent || '' : '')).trim();
+            if (AD_TEXT_RE.test(txt)) {
+              el.style.setProperty('display', 'none', 'important');
+            }
+          });
+        };
+
+        cleanPopups();
+        const obs = new MutationObserver(() => cleanPopups());
+        obs.observe(document.documentElement || document.body, { childList: true, subtree: true });
+        setInterval(cleanPopups, 1000);
+      }
+    })();
+  `).catch(() => {});
+
   if (!url.includes('youtube.com')) return;
   wv.executeJavaScript(`
     (() => {
