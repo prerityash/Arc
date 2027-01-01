@@ -25,7 +25,9 @@ const DEFAULT_SHORTCUTS = {
   nextTab: 'Shift+ArrowDown',
   prevTab: 'Shift+ArrowUp',
   nextSubTab: 'Shift+ArrowRight',
-  prevSubTab: 'Shift+ArrowLeft'
+  prevSubTab: 'Shift+ArrowLeft',
+  nextGroup: 'Alt+ArrowDown',
+  prevGroup: 'Alt+ArrowUp'
 };
 
 let activeShortcuts = { ...DEFAULT_SHORTCUTS };

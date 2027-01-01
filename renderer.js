@@ -9,12 +9,18 @@ const DEFAULT_SHORTCUTS = {
   nextTab: 'Shift+ArrowDown',
   prevTab: 'Shift+ArrowUp',
   nextSubTab: 'Shift+ArrowRight',
-  prevSubTab: 'Shift+ArrowLeft'
+  prevSubTab: 'Shift+ArrowLeft',
+  nextGroup: 'Alt+ArrowDown',
+  prevGroup: 'Alt+ArrowUp'
 };
+
+const GROUP_COLORS = ['#8b5cf6', '#06b6d4', '#10b981', '#f59e0b', '#ec4899', '#3b82f6'];
+let pendingModalGroupId = null;
 
 const state = {
   chromeProfiles: [],
-  workspaces: [], // { id, name, email, tabs: [{ id, name, url }] }
+  workspaces: [], // { id, name, email, groupId, tabs: [{ id, name, url }] }
+  groups: [], // { id, name, color, collapsed, lastActiveWsId }
   activeWorkspaceId: null,
   activeTabId: null,
   sidebarWidth: null,
@@ -25,6 +31,7 @@ const els = {
   sidebar: document.getElementById('sidebar'),
   collapseBtn: document.getElementById('collapse-btn'),
   expandBtn: document.getElementById('expand-btn'),
+  addGroupBtn: document.getElementById('add-group-btn'),
   workspaceList: document.getElementById('workspace-list'),
   subtabBar: document.getElementById('subtab-bar'),
   webviewContainer: document.getElementById('webview-container'),
@@ -62,6 +69,10 @@ function activateWorkspace(ws) {
     return;
   }
   state.activeWorkspaceId = ws.id;
+  if (ws.groupId) {
+    const grp = state.groups.find(g => g.id === ws.groupId);
+    if (grp) grp.lastActiveWsId = ws.id;
+  }
   const resolvedTabId = (ws.activeTabId && ws.tabs.some(t => t.id === ws.activeTabId))
     ? ws.activeTabId
     : (ws.tabs[0]?.id ?? null);
@@ -80,7 +91,12 @@ async function init() {
   const saved = await window.arcAPI.loadConfig();
 
   if (saved && Array.isArray(saved.workspaces)) {
-    state.workspaces = saved.workspaces;
+    state.groups = Array.isArray(saved.groups) ? saved.groups : [];
+    const validGroupIds = new Set(state.groups.map(g => g.id));
+    state.workspaces = saved.workspaces.map(w => ({
+      ...w,
+      groupId: w.groupId && validGroupIds.has(w.groupId) ? w.groupId : null
+    }));
     const activeWs = state.workspaces.find(w => w.id === saved.activeWorkspaceId) || state.workspaces[0];
     if (activeWs && saved.activeTabId && activeWs.tabs.some(t => t.id === saved.activeTabId) && !activeWs.activeTabId) {
       activeWs.activeTabId = saved.activeTabId;
@@ -95,6 +111,7 @@ async function init() {
       els.sidebar.style.minWidth = `${saved.sidebarWidth}px`;
     }
   } else {
+    state.groups = [];
     state.workspaces = [];
     state.activeWorkspaceId = null;
     state.activeTabId = null;
@@ -146,6 +163,7 @@ function persist() {
     persistTimer = null;
     window.arcAPI.saveConfig({
       workspaces: state.workspaces,
+      groups: state.groups,
       activeWorkspaceId: state.activeWorkspaceId,
       activeTabId: state.activeTabId,
       sidebarWidth: state.sidebarWidth,
@@ -169,12 +187,15 @@ function populateProfileSelect() {
     `;
     card.addEventListener('click', () => {
       const partitionId = `chrome-${p.id.replace(/\s+/g, '-').toLowerCase()}`;
+      const targetGroup = pendingModalGroupId && state.groups.find(g => g.id === pendingModalGroupId);
+      if (targetGroup) targetGroup.collapsed = false;
       const ws = {
         id: `ws-${Date.now()}`,
         partitionId,
         chromeProfileId: p.id,
         name: p.name,
         email: '',
+        groupId: targetGroup ? targetGroup.id : null,
         tabs: [{ id: `tab-${Date.now()}`, name: 'New Tab', url: 'https://www.google.com' }]
       };
       state.workspaces.push(ws);
@@ -196,12 +217,15 @@ function populateProfileSelect() {
   `;
   anonCard.addEventListener('click', () => {
     const wsId = `ws-anon-${Date.now()}`;
+    const targetGroup = pendingModalGroupId && state.groups.find(g => g.id === pendingModalGroupId);
+    if (targetGroup) targetGroup.collapsed = false;
     const ws = {
       id: wsId,
       name: 'Anonymous',
       email: '',
       icon: 'glasses',
       ephemeral: true,
+      groupId: targetGroup ? targetGroup.id : null,
       tabs: [{ id: `tab-${Date.now()}`, name: 'DuckDuckGo', url: 'https://start.duckduckgo.com/' }]
     };
     state.workspaces.push(ws);
@@ -225,9 +249,17 @@ function closeTabContextMenu() {
   if (existing) existing.remove();
 }
 
+function closeGroupAssignPopover() {
+  const existing = document.querySelector('.group-assign-popover');
+  if (existing) existing.remove();
+}
+
 document.addEventListener('click', (e) => {
   if (!e.target.closest('.tab-context-menu')) {
     closeTabContextMenu();
+  }
+  if (!e.target.closest('.group-assign-popover, .group-assign-btn')) {
+    closeGroupAssignPopover();
   }
 });
 
@@ -332,120 +364,641 @@ function getTabIconSvg(iconKey, isEphemeral = false) {
   return (TAB_ICONS[iconKey] || TAB_ICONS.work).svg;
 }
 
+function getDefaultGroupName() {
+  const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+  for (const ch of letters) {
+    const candidate = `Group ${ch}`;
+    if (!state.groups.some(g => g.name.toLowerCase() === candidate.toLowerCase())) {
+      return candidate;
+    }
+  }
+  return `Group ${state.groups.length + 1}`;
+}
+
+function createGroup(initialName = '', autoFocusRename = true, initialWsId = null) {
+  const grp = {
+    id: `grp-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+    name: initialName || getDefaultGroupName(),
+    color: GROUP_COLORS[state.groups.length % GROUP_COLORS.length],
+    collapsed: false,
+    lastActiveWsId: initialWsId || null
+  };
+  state.groups.push(grp);
+  if (initialWsId) {
+    const ws = state.workspaces.find(w => w.id === initialWsId);
+    if (ws) ws.groupId = grp.id;
+  }
+  persist();
+  renderWorkspaces();
+  if (autoFocusRename) {
+    const liveGroup = els.workspaceList.querySelector(`.group-section[data-group-id="${grp.id}"]`);
+    const nameSpan = liveGroup?.querySelector('.group-name');
+    if (nameSpan) startGroupRename(grp, nameSpan);
+  }
+  return grp;
+}
+
+if (els.addGroupBtn) {
+  els.addGroupBtn.addEventListener('click', () => {
+    closeTabContextMenu();
+    closeGroupAssignPopover();
+    createGroup('', true);
+  });
+}
+
+function removeGroup(groupId) {
+  for (const ws of state.workspaces) {
+    if (ws.groupId === groupId) ws.groupId = null;
+  }
+  state.groups = state.groups.filter(g => g.id !== groupId);
+  persist();
+  renderWorkspaces();
+}
+
+function moveWorkspaceToGroup(wsId, groupId, targetWsId = null) {
+  const ws = state.workspaces.find(w => w.id === wsId);
+  if (!ws) return;
+  ws.groupId = groupId || null;
+  if (groupId) {
+    const grp = state.groups.find(g => g.id === groupId);
+    if (grp) {
+      grp.collapsed = false;
+      if (state.activeWorkspaceId === ws.id) grp.lastActiveWsId = ws.id;
+    }
+  }
+  if (targetWsId && targetWsId !== wsId) {
+    const fromIdx = state.workspaces.findIndex(w => w.id === wsId);
+    const toIdx = state.workspaces.findIndex(w => w.id === targetWsId);
+    if (fromIdx !== -1 && toIdx !== -1) {
+      const [moved] = state.workspaces.splice(fromIdx, 1);
+      state.workspaces.splice(toIdx, 0, moved);
+    }
+  }
+  persist();
+  renderWorkspaces();
+}
+
+function startGroupRename(group, nameSpan) {
+  const input = document.createElement('input');
+  input.type = 'text';
+  input.className = 'group-rename-input';
+  input.value = group.name;
+  nameSpan.replaceWith(input);
+  input.focus();
+  input.select();
+
+  let done = false;
+  const commit = () => {
+    if (done) return;
+    done = true;
+    const next = input.value.trim();
+    if (next) {
+      group.name = next;
+      persist();
+    }
+    renderWorkspaces();
+  };
+  input.addEventListener('blur', commit);
+  input.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Enter') commit();
+    if (ev.key === 'Escape') {
+      done = true;
+      renderWorkspaces();
+    }
+  });
+}
+
+function openGroupAssignPopover(group, anchorEl) {
+  closeTabContextMenu();
+  const existing = document.querySelector('.group-assign-popover');
+  if (existing && existing.dataset.groupId === group.id) {
+    existing.remove();
+    return;
+  }
+  closeGroupAssignPopover();
+
+  const popover = document.createElement('div');
+  popover.className = 'group-assign-popover';
+  popover.dataset.groupId = group.id;
+
+  const rect = anchorEl.getBoundingClientRect();
+  popover.style.left = `${Math.min(rect.right + 8, window.innerWidth - 260)}px`;
+  popover.style.top = `${Math.max(12, Math.min(rect.top - 8, window.innerHeight - 350))}px`;
+
+  const header = document.createElement('div');
+  header.className = 'group-assign-header';
+  header.innerHTML = `
+    <span style="display:flex;align-items:center;gap:6px;min-width:0;">
+      <span class="group-dot" style="background:${group.color};cursor:default;"></span>
+      <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">Tabs in ${escapeHtml(group.name)}</span>
+    </span>
+    <span class="group-count" id="assign-count-badge">${state.workspaces.filter(w => w.groupId === group.id).length}</span>
+  `;
+
+  const list = document.createElement('div');
+  list.className = 'group-assign-list';
+
+  const renderChecklist = () => {
+    list.innerHTML = '';
+    const badgeEl = header.querySelector('#assign-count-badge');
+    if (badgeEl) {
+      badgeEl.textContent = state.workspaces.filter(w => w.groupId === group.id).length;
+    }
+    if (state.workspaces.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'group-empty-hint';
+      empty.textContent = 'No tabs open yet';
+      list.appendChild(empty);
+      return;
+    }
+    for (const ws of state.workspaces) {
+      const row = document.createElement('label');
+      row.className = 'group-assign-row';
+
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.checked = ws.groupId === group.id;
+      cb.addEventListener('change', () => {
+        ws.groupId = cb.checked ? group.id : null;
+        if (cb.checked) group.collapsed = false;
+        persist();
+        renderWorkspaces();
+        renderChecklist();
+      });
+
+      const icon = document.createElement('span');
+      icon.className = 'group-assign-icon';
+      icon.innerHTML = getTabIconSvg(ws.icon, ws.ephemeral);
+
+      const name = document.createElement('span');
+      name.className = 'group-assign-name';
+      name.textContent = ws.name;
+
+      row.appendChild(cb);
+      row.appendChild(icon);
+      row.appendChild(name);
+
+      if (ws.groupId && ws.groupId !== group.id) {
+        const other = state.groups.find(g => g.id === ws.groupId);
+        if (other) {
+          const badge = document.createElement('span');
+          badge.className = 'group-assign-badge';
+          badge.textContent = other.name;
+          badge.style.borderLeft = `2px solid ${other.color}`;
+          row.appendChild(badge);
+        }
+      }
+      list.appendChild(row);
+    }
+  };
+  renderChecklist();
+
+  const footer = document.createElement('div');
+  footer.className = 'group-assign-footer';
+  const newTabBtn = document.createElement('button');
+  newTabBtn.className = 'group-assign-new-btn';
+  newTabBtn.textContent = `+ Open New Tab in ${group.name}`;
+  newTabBtn.addEventListener('click', () => {
+    closeGroupAssignPopover();
+    openModal(group.id);
+  });
+  footer.appendChild(newTabBtn);
+
+  popover.appendChild(header);
+  popover.appendChild(list);
+  popover.appendChild(footer);
+  document.body.appendChild(popover);
+}
+
+function openGroupContextMenu(group, clientX, clientY) {
+  closeTabContextMenu();
+  closeGroupAssignPopover();
+
+  const menu = document.createElement('div');
+  menu.className = 'tab-context-menu';
+  menu.style.left = `${Math.min(clientX + 8, window.innerWidth - 170)}px`;
+  menu.style.top = `${Math.max(8, Math.min(clientY + 4, window.innerHeight - 180))}px`;
+
+  const assignBtn = document.createElement('button');
+  assignBtn.className = 'tab-context-item';
+  assignBtn.textContent = 'Add / Remove Tabs';
+  assignBtn.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    closeTabContextMenu();
+    const liveGroup = els.workspaceList.querySelector(`.group-section[data-group-id="${group.id}"]`);
+    const anchor = liveGroup?.querySelector('.group-assign-btn') || liveGroup || document.body;
+    openGroupAssignPopover(group, anchor);
+  });
+
+  const newTabBtn = document.createElement('button');
+  newTabBtn.className = 'tab-context-item';
+  newTabBtn.textContent = '+ New Tab in Group';
+  newTabBtn.addEventListener('click', () => {
+    closeTabContextMenu();
+    openModal(group.id);
+  });
+
+  const renameBtn = document.createElement('button');
+  renameBtn.className = 'tab-context-item';
+  renameBtn.textContent = 'Rename Group';
+  renameBtn.addEventListener('click', () => {
+    closeTabContextMenu();
+    const liveGroup = els.workspaceList.querySelector(`.group-section[data-group-id="${group.id}"]`);
+    const nameSpan = liveGroup?.querySelector('.group-name');
+    if (nameSpan) startGroupRename(group, nameSpan);
+  });
+
+  const colorBtn = document.createElement('button');
+  colorBtn.className = 'tab-context-item';
+  colorBtn.textContent = 'Cycle Color';
+  colorBtn.addEventListener('click', () => {
+    const idx = GROUP_COLORS.indexOf(group.color);
+    group.color = GROUP_COLORS[(idx + 1) % GROUP_COLORS.length];
+    persist();
+    closeTabContextMenu();
+    renderWorkspaces();
+  });
+
+  const deleteBtn = document.createElement('button');
+  deleteBtn.className = 'tab-context-item danger';
+  deleteBtn.textContent = 'Ungroup & Delete';
+  deleteBtn.addEventListener('click', () => {
+    closeTabContextMenu();
+    removeGroup(group.id);
+  });
+
+  menu.appendChild(assignBtn);
+  menu.appendChild(newTabBtn);
+  menu.appendChild(renameBtn);
+  menu.appendChild(colorBtn);
+  menu.appendChild(deleteBtn);
+  document.body.appendChild(menu);
+}
+
+function openWorkspaceContextMenu(ws, clientX, clientY) {
+  closeTabContextMenu();
+  closeGroupAssignPopover();
+
+  const menu = document.createElement('div');
+  menu.className = 'tab-context-menu';
+  menu.style.left = `${Math.min(clientX + 8, window.innerWidth - 175)}px`;
+  menu.style.top = `${Math.max(8, Math.min(clientY + 4, window.innerHeight - 220))}px`;
+
+  const renameBtn = document.createElement('button');
+  renameBtn.className = 'tab-context-item';
+  renameBtn.textContent = 'Rename';
+  renameBtn.addEventListener('click', () => {
+    closeTabContextMenu();
+    const liveItem = els.workspaceList.querySelector(`.workspace-item[data-ws-id="${ws.id}"]`);
+    const nameSpan = liveItem?.querySelector('.workspace-name');
+    if (nameSpan) startInlineRename(ws, nameSpan);
+  });
+
+  const iconBtn = document.createElement('button');
+  iconBtn.className = 'tab-context-item';
+  iconBtn.textContent = 'Icon';
+  iconBtn.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    menu.innerHTML = '';
+    menu.style.minWidth = '230px';
+    const grid = document.createElement('div');
+    grid.className = 'icon-picker-grid';
+    for (const [key, def] of Object.entries(TAB_ICONS)) {
+      const btn = document.createElement('button');
+      btn.className = 'icon-picker-btn';
+      btn.innerHTML = `${def.svg}<span>${def.label}</span>`;
+      btn.addEventListener('click', () => {
+        ws.icon = key;
+        persist();
+        closeTabContextMenu();
+        renderWorkspaces();
+      });
+      grid.appendChild(btn);
+    }
+    menu.appendChild(grid);
+  });
+
+  const deleteBtn = document.createElement('button');
+  deleteBtn.className = 'tab-context-item danger';
+  deleteBtn.textContent = 'Delete';
+  deleteBtn.addEventListener('click', () => {
+    closeTabContextMenu();
+    removeWorkspace(ws.id);
+  });
+
+  menu.appendChild(renameBtn);
+  menu.appendChild(iconBtn);
+
+  const divider = document.createElement('div');
+  divider.className = 'tab-context-divider';
+  menu.appendChild(divider);
+
+  const grpLabel = document.createElement('div');
+  grpLabel.className = 'tab-context-label';
+  grpLabel.textContent = 'Group';
+  menu.appendChild(grpLabel);
+
+  for (const grp of state.groups) {
+    const gBtn = document.createElement('button');
+    gBtn.className = 'tab-context-item tab-context-group-item';
+    gBtn.innerHTML = `
+      <span class="tab-context-dot" style="background:${grp.color}"></span>
+      <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(grp.name)}</span>
+      ${ws.groupId === grp.id ? '<span class="tab-context-check">✓</span>' : ''}
+    `;
+    gBtn.addEventListener('click', () => {
+      closeTabContextMenu();
+      moveWorkspaceToGroup(ws.id, ws.groupId === grp.id ? null : grp.id);
+    });
+    menu.appendChild(gBtn);
+  }
+
+  const newGrpBtn = document.createElement('button');
+  newGrpBtn.className = 'tab-context-item';
+  newGrpBtn.textContent = '+ New Group with Tab';
+  newGrpBtn.addEventListener('click', () => {
+    closeTabContextMenu();
+    createGroup('', true, ws.id);
+  });
+  menu.appendChild(newGrpBtn);
+
+  if (ws.groupId) {
+    const ungroupBtn = document.createElement('button');
+    ungroupBtn.className = 'tab-context-item';
+    ungroupBtn.textContent = 'Remove from Group';
+    ungroupBtn.addEventListener('click', () => {
+      closeTabContextMenu();
+      moveWorkspaceToGroup(ws.id, null);
+    });
+    menu.appendChild(ungroupBtn);
+  }
+
+  const divider2 = document.createElement('div');
+  divider2.className = 'tab-context-divider';
+  menu.appendChild(divider2);
+  menu.appendChild(deleteBtn);
+  document.body.appendChild(menu);
+}
+
+function buildWorkspaceItem(ws) {
+  const item = document.createElement('div');
+  item.className = `workspace-item ${ws.id === state.activeWorkspaceId ? 'active' : ''}`;
+  item.dataset.wsId = ws.id;
+  item.draggable = true;
+  item.innerHTML = `
+    <div class="workspace-icon">${getTabIconSvg(ws.icon, ws.ephemeral)}</div>
+    <div class="workspace-info">
+      <span class="workspace-name" title="Right-click or double-click for options">${escapeHtml(ws.name)}</span>
+    </div>
+  `;
+
+  item.addEventListener('dragstart', (e) => {
+    e.stopPropagation();
+    e.dataTransfer.setData('application/x-arc-workspace', ws.id);
+    e.dataTransfer.effectAllowed = 'move';
+  });
+
+  item.addEventListener('dragover', (e) => {
+    if (e.dataTransfer?.types?.includes('application/x-arc-workspace')) {
+      e.preventDefault();
+      e.stopPropagation();
+      e.dataTransfer.dropEffect = 'move';
+    }
+  });
+
+  item.addEventListener('drop', (e) => {
+    const draggedId = e.dataTransfer.getData('application/x-arc-workspace');
+    if (!draggedId || draggedId === ws.id) return;
+    e.preventDefault();
+    e.stopPropagation();
+    moveWorkspaceToGroup(draggedId, ws.groupId || null, ws.id);
+  });
+
+  item.addEventListener('dblclick', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    openWorkspaceContextMenu(ws, e.clientX, e.clientY);
+  });
+
+  item.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    openWorkspaceContextMenu(ws, e.clientX, e.clientY);
+  });
+
+  item.addEventListener('click', (e) => {
+    if (e.target.classList.contains('workspace-rename-input')) return;
+    activateWorkspace(ws);
+    persist();
+    render();
+  });
+
+  return item;
+}
+
 function renderWorkspaces() {
   els.workspaceList.innerHTML = '';
-  for (const ws of state.workspaces) {
-    const item = document.createElement('div');
-    item.className = `workspace-item ${ws.id === state.activeWorkspaceId ? 'active' : ''}`;
-    item.dataset.wsId = ws.id;
-    item.draggable = true;
-    item.innerHTML = `
-      <div class="workspace-icon">${getTabIconSvg(ws.icon, ws.ephemeral)}</div>
-      <div class="workspace-info">
-        <span class="workspace-name" title="Double-click for options">${escapeHtml(ws.name)}</span>
-      </div>
-    `;
 
-    item.addEventListener('dragstart', (e) => {
-      e.dataTransfer.setData('application/x-arc-workspace', ws.id);
+  const validGroupIds = new Set(state.groups.map(g => g.id));
+
+  for (const group of state.groups) {
+    const groupTabs = state.workspaces.filter(w => w.groupId === group.id);
+    const hasActive = groupTabs.some(w => w.id === state.activeWorkspaceId);
+
+    const section = document.createElement('div');
+    section.className = `group-section ${hasActive ? 'has-active' : ''}`;
+    section.dataset.groupId = group.id;
+    section.style.setProperty('--group-color', group.color);
+
+    const header = document.createElement('div');
+    header.className = 'group-header';
+    header.draggable = true;
+
+    const chevron = document.createElement('button');
+    chevron.className = 'group-chevron';
+    chevron.textContent = group.collapsed ? '▸' : '▾';
+    chevron.title = group.collapsed ? 'Expand group' : 'Collapse group';
+    chevron.addEventListener('click', (e) => {
+      e.stopPropagation();
+      group.collapsed = !group.collapsed;
+      persist();
+      renderWorkspaces();
+    });
+
+    const dot = document.createElement('span');
+    dot.className = 'group-dot';
+    dot.title = 'Click to change group color';
+    dot.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const idx = GROUP_COLORS.indexOf(group.color);
+      group.color = GROUP_COLORS[(idx + 1) % GROUP_COLORS.length];
+      persist();
+      renderWorkspaces();
+    });
+
+    const nameSpan = document.createElement('span');
+    nameSpan.className = 'group-name';
+    nameSpan.textContent = group.name;
+    nameSpan.title = `${group.name} (${groupTabs.length} tabs) — double-click to rename`;
+    nameSpan.addEventListener('dblclick', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      startGroupRename(group, nameSpan);
+    });
+
+    const countSpan = document.createElement('span');
+    countSpan.className = 'group-count';
+    countSpan.textContent = String(groupTabs.length);
+
+    const assignBtn = document.createElement('button');
+    assignBtn.className = 'group-assign-btn';
+    assignBtn.textContent = '+';
+    assignBtn.title = 'Add / check tabs for this group';
+    assignBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      openGroupAssignPopover(group, assignBtn);
+    });
+
+    const moreBtn = document.createElement('button');
+    moreBtn.className = 'group-more-btn';
+    moreBtn.textContent = '⋯';
+    moreBtn.title = 'Group options';
+    moreBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      openGroupContextMenu(group, e.clientX, e.clientY);
+    });
+
+    header.appendChild(chevron);
+    header.appendChild(dot);
+    header.appendChild(nameSpan);
+    header.appendChild(countSpan);
+    header.appendChild(assignBtn);
+    header.appendChild(moreBtn);
+
+    header.addEventListener('click', (e) => {
+      if (e.target.closest('.group-rename-input')) return;
+      group.collapsed = !group.collapsed;
+      persist();
+      renderWorkspaces();
+    });
+
+    header.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      openGroupContextMenu(group, e.clientX, e.clientY);
+    });
+
+    header.addEventListener('dragstart', (e) => {
+      e.dataTransfer.setData('application/x-arc-group', group.id);
       e.dataTransfer.effectAllowed = 'move';
     });
 
-    item.addEventListener('dragover', (e) => {
-      if (e.dataTransfer?.types?.includes('application/x-arc-workspace')) {
+    section.addEventListener('dragover', (e) => {
+      const types = e.dataTransfer?.types || [];
+      if (types.includes('application/x-arc-workspace') || types.includes('application/x-arc-group')) {
         e.preventDefault();
-        e.dataTransfer.dropEffect = 'move';
+        e.stopPropagation();
+        section.classList.add('drop-target');
       }
     });
 
-    item.addEventListener('drop', (e) => {
-      const draggedId = e.dataTransfer.getData('application/x-arc-workspace');
-      if (!draggedId || draggedId === ws.id) return;
-      e.preventDefault();
-      e.stopPropagation();
-      const fromIdx = state.workspaces.findIndex(w => w.id === draggedId);
-      const toIdx = state.workspaces.findIndex(w => w.id === ws.id);
-      if (fromIdx !== -1 && toIdx !== -1) {
-        const [moved] = state.workspaces.splice(fromIdx, 1);
-        state.workspaces.splice(toIdx, 0, moved);
-        persist();
-        renderWorkspaces();
+    section.addEventListener('dragleave', (e) => {
+      if (!section.contains(e.relatedTarget)) {
+        section.classList.remove('drop-target');
       }
     });
 
-    // Double-click anywhere on the tab to open Rename / Delete menu beside it
-    item.addEventListener('dblclick', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      closeTabContextMenu();
-
-      const menu = document.createElement('div');
-      menu.className = 'tab-context-menu';
-      menu.style.left = `${Math.min(e.clientX + 8, window.innerWidth - 150)}px`;
-      menu.style.top = `${Math.max(8, Math.min(e.clientY + 4, window.innerHeight - 90))}px`;
-
-      const renameBtn = document.createElement('button');
-      renameBtn.className = 'tab-context-item';
-      renameBtn.textContent = 'Rename';
-      renameBtn.addEventListener('click', () => {
-        closeTabContextMenu();
-        const liveItem = els.workspaceList.querySelector(`.workspace-item[data-ws-id="${ws.id}"]`);
-        const nameSpan = liveItem?.querySelector('.workspace-name');
-        if (nameSpan) startInlineRename(ws, nameSpan);
-      });
-
-      const iconBtn = document.createElement('button');
-      iconBtn.className = 'tab-context-item';
-      iconBtn.textContent = 'Icon';
-      iconBtn.addEventListener('click', (ev) => {
-        ev.stopPropagation();
-        menu.innerHTML = '';
-        menu.style.minWidth = '230px';
-        const grid = document.createElement('div');
-        grid.className = 'icon-picker-grid';
-        for (const [key, def] of Object.entries(TAB_ICONS)) {
-          const btn = document.createElement('button');
-          btn.className = 'icon-picker-btn';
-          btn.innerHTML = `${def.svg}<span>${def.label}</span>`;
-          btn.addEventListener('click', () => {
-            ws.icon = key;
-            persist();
-            closeTabContextMenu();
-            renderWorkspaces();
-          });
-          grid.appendChild(btn);
+    section.addEventListener('drop', (e) => {
+      section.classList.remove('drop-target');
+      const draggedGroupId = e.dataTransfer.getData('application/x-arc-group');
+      if (draggedGroupId && draggedGroupId !== group.id) {
+        e.preventDefault();
+        e.stopPropagation();
+        const fromIdx = state.groups.findIndex(g => g.id === draggedGroupId);
+        const toIdx = state.groups.findIndex(g => g.id === group.id);
+        if (fromIdx !== -1 && toIdx !== -1) {
+          const [moved] = state.groups.splice(fromIdx, 1);
+          state.groups.splice(toIdx, 0, moved);
+          persist();
+          renderWorkspaces();
         }
-        menu.appendChild(grid);
-      });
-
-      const deleteBtn = document.createElement('button');
-      deleteBtn.className = 'tab-context-item danger';
-      deleteBtn.textContent = 'Delete';
-      deleteBtn.addEventListener('click', () => {
-        closeTabContextMenu();
-        removeWorkspace(ws.id);
-      });
-
-      menu.appendChild(renameBtn);
-      menu.appendChild(iconBtn);
-      menu.appendChild(deleteBtn);
-      document.body.appendChild(menu);
+        return;
+      }
+      const draggedWsId = e.dataTransfer.getData('application/x-arc-workspace');
+      if (draggedWsId) {
+        e.preventDefault();
+        e.stopPropagation();
+        moveWorkspaceToGroup(draggedWsId, group.id);
+      }
     });
 
-    item.addEventListener('click', (e) => {
-      if (e.target.classList.contains('workspace-rename-input')) return;
-      activateWorkspace(ws);
-      persist();
-      render();
-    });
-    els.workspaceList.appendChild(item);
+    const itemsWrap = document.createElement('div');
+    itemsWrap.className = `group-items ${group.collapsed ? 'collapsed' : ''}`;
+    if (groupTabs.length === 0) {
+      const hint = document.createElement('div');
+      hint.className = 'group-empty-hint';
+      hint.textContent = 'Drag tabs here or click +';
+      hint.addEventListener('click', (e) => {
+        e.stopPropagation();
+        openGroupAssignPopover(group, assignBtn);
+      });
+      itemsWrap.appendChild(hint);
+    } else {
+      for (const ws of groupTabs) {
+        itemsWrap.appendChild(buildWorkspaceItem(ws));
+      }
+    }
+
+    section.appendChild(header);
+    section.appendChild(itemsWrap);
+    els.workspaceList.appendChild(section);
   }
+
+  // Ungrouped tabs section
+  const ungroupedTabs = state.workspaces.filter(w => !w.groupId || !validGroupIds.has(w.groupId));
+  const ungroupedSection = document.createElement('div');
+  ungroupedSection.className = 'ungrouped-section';
+
+  if (state.groups.length > 0 && ungroupedTabs.length > 0) {
+    const label = document.createElement('div');
+    label.className = 'ungrouped-label';
+    label.textContent = 'Ungrouped';
+    ungroupedSection.appendChild(label);
+  }
+
+  for (const ws of ungroupedTabs) {
+    ungroupedSection.appendChild(buildWorkspaceItem(ws));
+  }
+
+  ungroupedSection.addEventListener('dragover', (e) => {
+    if (e.dataTransfer?.types?.includes('application/x-arc-workspace')) {
+      e.preventDefault();
+      e.stopPropagation();
+      ungroupedSection.classList.add('drop-target');
+    }
+  });
+  ungroupedSection.addEventListener('dragleave', (e) => {
+    if (!ungroupedSection.contains(e.relatedTarget)) {
+      ungroupedSection.classList.remove('drop-target');
+    }
+  });
+  ungroupedSection.addEventListener('drop', (e) => {
+    ungroupedSection.classList.remove('drop-target');
+    const draggedWsId = e.dataTransfer.getData('application/x-arc-workspace');
+    if (draggedWsId) {
+      e.preventDefault();
+      e.stopPropagation();
+      moveWorkspaceToGroup(draggedWsId, null);
+    }
+  });
+
+  els.workspaceList.appendChild(ungroupedSection);
 
   // Hover on empty space in left panel shows "+ Add Tab"
   const emptyAdd = document.createElement('div');
   emptyAdd.className = 'workspace-empty-add';
   emptyAdd.textContent = '+ Add Tab';
-  emptyAdd.addEventListener('click', openModal);
+  emptyAdd.addEventListener('click', () => openModal());
   els.workspaceList.appendChild(emptyAdd);
 }
 
@@ -729,13 +1282,59 @@ function runShortcutAction(action) {
     renderWebviews();
   } else if (action === 'nextTab' || action === 'prevTab') {
     if (state.workspaces.length === 0) return;
-    const idx = state.workspaces.findIndex(w => w.id === state.activeWorkspaceId);
-    const len = state.workspaces.length;
-    const nextIdx = action === 'nextTab'
-      ? (idx + 1) % len
-      : (idx - 1 + len) % len;
+    const validGroupIds = new Set(state.groups.map(g => g.id));
+    const activeWs = state.workspaces.find(w => w.id === state.activeWorkspaceId);
+    const activeGroupId = activeWs?.groupId && validGroupIds.has(activeWs.groupId)
+      ? activeWs.groupId
+      : null;
 
-    const nextWs = state.workspaces[nextIdx];
+    const pool = activeGroupId
+      ? state.workspaces.filter(w => w.groupId === activeGroupId)
+      : state.workspaces.filter(w => !w.groupId || !validGroupIds.has(w.groupId));
+    if (pool.length === 0) return;
+
+    const idx = pool.findIndex(w => w.id === state.activeWorkspaceId);
+    const cur = idx === -1 ? 0 : idx;
+    const nextIdx = action === 'nextTab'
+      ? (cur + 1) % pool.length
+      : (cur - 1 + pool.length) % pool.length;
+
+    const nextWs = pool[nextIdx];
+    if (nextWs.groupId) {
+      const grp = state.groups.find(g => g.id === nextWs.groupId);
+      if (grp) grp.collapsed = false;
+    }
+    activateWorkspace(nextWs);
+    persist();
+    render();
+  } else if (action === 'nextGroup' || action === 'prevGroup') {
+    if (state.workspaces.length === 0) return;
+    const validGroupIds = new Set(state.groups.map(g => g.id));
+    const buckets = [];
+    for (const grp of state.groups) {
+      const tabs = state.workspaces.filter(w => w.groupId === grp.id);
+      if (tabs.length > 0) buckets.push({ id: grp.id, group: grp, tabs });
+    }
+    const ungrouped = state.workspaces.filter(w => !w.groupId || !validGroupIds.has(w.groupId));
+    if (ungrouped.length > 0) {
+      buckets.push({ id: '__ungrouped__', group: null, tabs: ungrouped });
+    }
+    if (buckets.length === 0) return;
+
+    const activeWs = state.workspaces.find(w => w.id === state.activeWorkspaceId);
+    const curBucketKey = activeWs?.groupId && validGroupIds.has(activeWs.groupId)
+      ? activeWs.groupId
+      : '__ungrouped__';
+    const curIdx = buckets.findIndex(b => b.id === curBucketKey);
+    const cur = curIdx === -1 ? 0 : curIdx;
+    const nextIdx = action === 'nextGroup'
+      ? (cur + 1) % buckets.length
+      : (cur - 1 + buckets.length) % buckets.length;
+
+    const target = buckets[nextIdx];
+    if (target.group) target.group.collapsed = false;
+    const nextWs = (target.group?.lastActiveWsId && target.tabs.find(w => w.id === target.group.lastActiveWsId))
+      || target.tabs[0];
     activateWorkspace(nextWs);
     persist();
     render();
@@ -912,17 +1511,19 @@ els.lensBtn.addEventListener('click', () => {
 });
 
 // Modal handling
-function openModal() {
+function openModal(groupId = null) {
+  pendingModalGroupId = typeof groupId === 'string' ? groupId : null;
   populateProfileSelect();
   syncShortcutUI();
   els.modalOverlay.classList.remove('hidden');
 }
 
 function closeModal() {
+  pendingModalGroupId = null;
   els.modalOverlay.classList.add('hidden');
 }
 
-els.emptyAddBtn.addEventListener('click', openModal);
+els.emptyAddBtn.addEventListener('click', () => openModal());
 els.modalCloseBtn.addEventListener('click', closeModal);
 els.modalOverlay.addEventListener('click', (e) => {
   if (e.target === els.modalOverlay) closeModal();
@@ -937,10 +1538,12 @@ const SHORTCUT_LABELS = {
   toggleStickyNote: 'Toggle Sticky Note',
   toggleAllNotes: 'All Pending Notes',
   toggleFullscreen: 'Toggle Full Screen',
-  nextTab: 'Next Tab',
-  prevTab: 'Previous Tab',
+  nextTab: 'Next Tab (In Group)',
+  prevTab: 'Previous Tab (In Group)',
   nextSubTab: 'Next Sub-Tab',
-  prevSubTab: 'Previous Sub-Tab'
+  prevSubTab: 'Previous Sub-Tab',
+  nextGroup: 'Next Group',
+  prevGroup: 'Previous Group'
 };
 
 function syncShortcutUI() {
@@ -1331,7 +1934,7 @@ async function handleDrop(e, createNewWorkspace) {
   dropZone.classList.remove('drop-active');
   document.body.classList.remove('dragging-external');
   const types = e.dataTransfer?.types || [];
-  if (types.includes('application/x-arc-tab') || types.includes('application/x-arc-workspace')) return;
+  if (types.includes('application/x-arc-tab') || types.includes('application/x-arc-workspace') || types.includes('application/x-arc-group')) return;
 
   e.preventDefault();
   e.stopPropagation();
@@ -1364,7 +1967,7 @@ window.addEventListener('dragenter', (e) => {
   const types = e.dataTransfer?.types || [];
   // Let webview handle file uploads directly when dragging files over it;
   // only disable webview pointer-events for URL/link drops.
-  if (!types.includes('application/x-arc-tab') && !types.includes('application/x-arc-workspace') && !types.includes('Files')) {
+  if (!types.includes('application/x-arc-tab') && !types.includes('application/x-arc-workspace') && !types.includes('application/x-arc-group') && !types.includes('Files')) {
     document.body.classList.add('dragging-external');
   }
 });
@@ -1383,7 +1986,7 @@ window.addEventListener('dragend', () => {
 ].forEach(({ el, newWs }) => {
   el.addEventListener('dragover', (e) => {
     const types = e.dataTransfer?.types || [];
-    if (types.includes('application/x-arc-tab') || types.includes('application/x-arc-workspace')) return;
+    if (types.includes('application/x-arc-tab') || types.includes('application/x-arc-workspace') || types.includes('application/x-arc-group')) return;
     e.preventDefault();
     e.dataTransfer.dropEffect = 'copy';
     el.classList.add('drop-active');
