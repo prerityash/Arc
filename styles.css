@@ -441,6 +441,46 @@ body.app-fullscreen webview.active {
   color: var(--text-primary);
 }
 
+.sidebar-loader {
+  margin: 0 12px 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(44, 35, 66, 0.94);
+  border: 1px solid var(--border-active);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.42);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--text-primary);
+  animation: loader-float 1.8s ease-in-out infinite;
+}
+
+.sidebar-spinner {
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  border: 2px solid rgba(172, 146, 255, 0.25);
+  border-top-color: var(--accent);
+  flex-shrink: 0;
+  animation: arc-spin 0.75s linear infinite;
+}
+
+.sidebar-loader-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@keyframes arc-spin {
+  to { transform: rotate(360deg); }
+}
+
+@keyframes loader-float {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-3px); }
+}
+
 /* Main Area */
 #main-area {
   flex: 1;

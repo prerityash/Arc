@@ -36,6 +36,8 @@ const els = {
   extensionsList: document.getElementById('extensions-list'),
   extWsLabel: document.getElementById('ext-ws-label'),
   sidebarShortcutPill: document.getElementById('sidebar-shortcut-pill'),
+  sidebarLoader: document.getElementById('sidebar-loader'),
+  sidebarLoaderText: document.getElementById('sidebar-loader-text'),
   backBtn: document.getElementById('back-btn'),
   forwardBtn: document.getElementById('forward-btn'),
   reloadBtn: document.getElementById('reload-btn'),
@@ -1221,9 +1223,19 @@ async function extractDroppedTabs(e) {
       const lower = filePath.toLowerCase();
       let targetUrl = 'file:///' + filePath.replace(/\\/g, '/');
       if (lower.endsWith('.pptx') || lower.endsWith('.ppt') || lower.endsWith('.docx') || lower.endsWith('.doc')) {
-        const res = await window.arcAPI.convertOfficeToPdf(filePath);
-        if (res?.ok && res.url) {
-          targetUrl = res.url;
+        if (els.sidebarLoader && els.sidebarLoaderText) {
+          els.sidebarLoaderText.textContent = `Converting ${name}...`;
+          els.sidebarLoader.classList.remove('hidden');
+        }
+        try {
+          const res = await window.arcAPI.convertOfficeToPdf(filePath);
+          if (res?.ok && res.url) {
+            targetUrl = res.url;
+          }
+        } finally {
+          if (els.sidebarLoader) {
+            els.sidebarLoader.classList.add('hidden');
+          }
         }
       }
       tabs.push({ id: `tab-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, name, url: targetUrl });
