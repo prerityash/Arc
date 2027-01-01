@@ -1884,10 +1884,17 @@ const STICKY_THEMES = [
   }
 ];
 
+function sortStickyTasks(tasks) {
+  if (!Array.isArray(tasks)) return;
+  const rank = (t) => (t.done ? 2 : t.important ? 0 : 1);
+  tasks.sort((a, b) => rank(a) - rank(b));
+}
+
 function mountStickyNote(tab, opts = {}) {
   const noteData = tab.stickyNote;
   if (!noteData) return;
   if (!Array.isArray(noteData.tasks)) noteData.tasks = [];
+  sortStickyTasks(noteData.tasks);
 
   const theme = STICKY_THEMES[(noteData.themeIndex || 0) % STICKY_THEMES.length];
 
@@ -2085,6 +2092,7 @@ function mountStickyNote(tab, opts = {}) {
       if (fromIdx !== -1 && toIdx !== -1) {
         const [moved] = noteData.tasks.splice(fromIdx, 1);
         noteData.tasks.splice(toIdx, 0, moved);
+        sortStickyTasks(noteData.tasks);
         persist();
         rerenderCurrent();
       }
@@ -2095,6 +2103,7 @@ function mountStickyNote(tab, opts = {}) {
     check.textContent = task.done ? '✓' : '';
     check.addEventListener('click', () => {
       task.done = !task.done;
+      sortStickyTasks(noteData.tasks);
       persist();
       rerenderCurrent();
     });
@@ -2114,6 +2123,7 @@ function mountStickyNote(tab, opts = {}) {
     starBtn.title = 'Mark as important';
     starBtn.addEventListener('click', () => {
       task.important = !task.important;
+      sortStickyTasks(noteData.tasks);
       persist();
       rerenderCurrent();
     });
@@ -2227,6 +2237,7 @@ function mountStickyNote(tab, opts = {}) {
     const val = addInput.value.trim();
     if (!val) return;
     noteData.tasks.push({ id: `st-${Date.now()}`, text: val, done: false, important: false });
+    sortStickyTasks(noteData.tasks);
     addInput.value = '';
     persist();
     rerenderCurrent();
