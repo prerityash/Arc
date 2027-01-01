@@ -261,9 +261,9 @@ function inferTabIconFromName(name) {
   if (n.includes('gemini')) return 'gemini';
   if (n.includes('perplexity')) return 'perplexity';
   if (/\b(doc|docs|docx|pdf|word|syllabus)\b/.test(n) || n.includes('doc')) return 'document';
-  if (/\b(music|song|songs|spotify|audio)\b/.test(n)) return 'music';
-  if (/\b(fun|youtube|yt|movie|movies|film|films|video|videos|chill|game|games|gaming|anime|netflix|prime|hotstar|stream|streaming|reel|reels|meme|memes|comedy|entertainment|party|vibe|vibes)\b/.test(n) || n.includes('youtube') || n.includes('movie')) return 'fun';
+  if (/\b(movie|movies|youtube|utube|fun|song|songs|music|spotify|audio|video|videos|film|cinema)\b/.test(n) || n.includes('youtube') || n.includes('utube') || n.includes('movie')) return 'movie';
   if (/\b(paper|book|unit|notes)\b/.test(n)) return 'paper';
+  if (/\b(pen|write|writing|draft|essay)\b/.test(n)) return 'pen';
   if (/\b(research|lab|science|study)\b/.test(n)) return 'research';
   if (/\b(code|dev|coding|next|nextjs|react|python|js|ts|app)\b/.test(n)) return 'code';
   if (/\b(anon|anonymous|private|tor)\b/.test(n)) return 'glasses';
@@ -304,9 +304,9 @@ const TAB_ICONS = {
     label: 'Work',
     svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="12" x="3" y="4" rx="2"/><line x1="2" x2="22" y1="20" y2="20"/></svg>'
   },
-  music: {
-    label: 'Music',
-    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>'
+  movie: {
+    label: 'Movie',
+    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M7 3v18"/><path d="M3 7.5h4"/><path d="M3 12h18"/><path d="M3 16.5h4"/><path d="M17 3v18"/><path d="M17 7.5h4"/><path d="M17 16.5h4"/></svg>'
   },
   document: {
     label: 'Document',
@@ -316,9 +316,9 @@ const TAB_ICONS = {
     label: 'Paper',
     svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></svg>'
   },
-  fun: {
-    label: 'Fun',
-    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M18 13a6 6 0 0 1-6 5 6 6 0 0 1-6-5h12Z"/><line x1="9" x2="9.01" y1="9" y2="9"/><line x1="15" x2="15.01" y1="9" y2="9"/></svg>'
+  pen: {
+    label: 'Pen',
+    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>'
   },
   research: {
     label: 'Research',
@@ -352,8 +352,8 @@ const TAB_ICONS = {
 
 function getTabIconSvg(iconKey, isEphemeral = false) {
   if (!iconKey && isEphemeral) return TAB_ICONS.glasses.svg;
-  const resolvedKey = iconKey === 'pen' ? 'fun' : iconKey;
-  return (TAB_ICONS[resolvedKey] || TAB_ICONS.work).svg;
+  const resolved = iconKey === 'music' ? 'movie' : iconKey;
+  return (TAB_ICONS[resolved] || TAB_ICONS.work).svg;
 }
 
 function getDefaultGroupName() {
