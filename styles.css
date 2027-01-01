@@ -1560,6 +1560,76 @@ webview.active {
   border-color: var(--accent);
 }
 
+/* Fingerprint Lock Screen */
+.lock-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 25000;
+  background: radial-gradient(circle at top center, rgba(59, 43, 94, 0.96), rgba(14, 12, 22, 0.99));
+  backdrop-filter: blur(28px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.lock-overlay.hidden {
+  display: none;
+}
+
+.lock-card {
+  width: 340px;
+  max-width: 90vw;
+  background: rgba(25, 22, 38, 0.94);
+  border: 1px solid #483665;
+  border-radius: 18px;
+  padding: 28px 24px;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.68);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 12px;
+}
+
+.lock-logo {
+  margin-bottom: 2px;
+}
+
+.lock-fingerprint-badge {
+  width: 66px;
+  height: 66px;
+  border-radius: 50%;
+  background: rgba(172, 146, 255, 0.12);
+  border: 1px solid rgba(172, 146, 255, 0.35);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 0 24px rgba(172, 146, 255, 0.18);
+}
+
+.lock-title {
+  margin: 4px 0 0;
+  font-size: 19px;
+  font-weight: 700;
+  color: #f5effd;
+}
+
+.lock-subtitle {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--text-muted);
+  line-height: 1.45;
+  min-height: 36px;
+}
+
+.lock-unlock-btn {
+  width: 100%;
+  margin-top: 6px;
+  padding: 10px 16px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
 .modal-actions {
   display: flex;
   justify-content: flex-end;

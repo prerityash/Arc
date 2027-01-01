@@ -11,11 +11,15 @@ const DEFAULT_SHORTCUTS = {
   nextSubTab: 'Shift+ArrowRight',
   prevSubTab: 'Shift+ArrowLeft',
   nextGroup: 'Alt+ArrowDown',
-  prevGroup: 'Alt+ArrowUp'
+  prevGroup: 'Alt+ArrowUp',
+  lockApp: 'Ctrl+Shift+L'
 };
 
 const GROUP_COLORS = ['#8b5cf6', '#06b6d4', '#10b981', '#f59e0b', '#ec4899', '#3b82f6'];
 let pendingModalGroupId = null;
+let isAppLocked = false;
+let unlockInFlight = false;
+let pendingStartupUnlockResolve = null;
 
 const state = {
   chromeProfiles: [],
@@ -24,6 +28,7 @@ const state = {
   activeWorkspaceId: null,
   activeTabId: null,
   sidebarWidth: null,
+  fingerprintLock: false,
   shortcuts: { ...DEFAULT_SHORTCUTS }
 };
 
@@ -50,7 +55,14 @@ const els = {
   reloadBtn: document.getElementById('reload-btn'),
   torCircuitBtn: document.getElementById('tor-circuit-btn'),
   stickyBtn: document.getElementById('sticky-btn'),
+  lockBtn: document.getElementById('lock-btn'),
   lensBtn: document.getElementById('lens-btn'),
+  fingerprintLockToggle: document.getElementById('fingerprint-lock-toggle'),
+  lockNowBtn: document.getElementById('lock-now-btn'),
+  securityStatusMsg: document.getElementById('security-status-msg'),
+  lockOverlay: document.getElementById('lock-overlay'),
+  lockStatusText: document.getElementById('lock-status-text'),
+  unlockFingerprintBtn: document.getElementById('unlock-fingerprint-btn'),
   modalOverlay: document.getElementById('modal-overlay'),
   modalCloseBtn: document.getElementById('modal-close-btn'),
   profileCardsGrid: document.getElementById('profile-cards-grid'),
@@ -90,6 +102,7 @@ async function init() {
   const saved = await window.arcAPI.loadConfig();
 
   if (saved && Array.isArray(saved.workspaces)) {
+    state.fingerprintLock = Boolean(saved.fingerprintLock);
     state.groups = Array.isArray(saved.groups) ? saved.groups : [];
     const validGroupIds = new Set(state.groups.map(g => g.id));
     state.workspaces = saved.workspaces.map(w => ({
@@ -110,14 +123,20 @@ async function init() {
       els.sidebar.style.minWidth = `${saved.sidebarWidth}px`;
     }
   } else {
+    state.fingerprintLock = Boolean(saved?.fingerprintLock);
     state.groups = [];
     state.workspaces = [];
     state.activeWorkspaceId = null;
     state.activeTabId = null;
   }
 
+  syncSecurityUI();
   populateProfileSelect();
   syncShortcutUI();
+
+  if (state.fingerprintLock) {
+    await requireFingerprintUnlockOnStartup();
+  }
   // Wait for saved extensions to load into each partition BEFORE rendering webviews
   const extLoads = [];
   for (const ws of state.workspaces) {
@@ -156,18 +175,31 @@ async function init() {
 
 let persistTimer = null;
 
+function getPersistPayload() {
+  return {
+    workspaces: state.workspaces,
+    groups: state.groups,
+    activeWorkspaceId: state.activeWorkspaceId,
+    activeTabId: state.activeTabId,
+    sidebarWidth: state.sidebarWidth,
+    fingerprintLock: Boolean(state.fingerprintLock),
+    shortcuts: state.shortcuts
+  };
+}
+
+function persistNow() {
+  if (persistTimer) {
+    clearTimeout(persistTimer);
+    persistTimer = null;
+  }
+  return window.arcAPI.saveConfig(getPersistPayload());
+}
+
 function persist() {
   if (persistTimer) clearTimeout(persistTimer);
   persistTimer = setTimeout(() => {
     persistTimer = null;
-    window.arcAPI.saveConfig({
-      workspaces: state.workspaces,
-      groups: state.groups,
-      activeWorkspaceId: state.activeWorkspaceId,
-      activeTabId: state.activeTabId,
-      sidebarWidth: state.sidebarWidth,
-      shortcuts: state.shortcuts
-    });
+    window.arcAPI.saveConfig(getPersistPayload());
   }, 250);
 }
 
@@ -993,6 +1025,7 @@ function renderWebviews() {
 
   const activeTab = activeWs.tabs.find(t => t.id === state.activeTabId) || activeWs.tabs[0];
   if (activeTab.url === 'arc://settings') {
+    renderSecuritySettings();
     renderShortcutsModal();
     renderExtensionsSettings();
     els.settingsView.classList.remove('hidden');
@@ -1107,11 +1140,16 @@ let lastRunShortcutAt = 0;
 let lastRunShortcutAction = '';
 
 function runShortcutAction(action) {
+  if (isAppLocked) return;
   const now = Date.now();
   if (action === lastRunShortcutAction && now - lastRunShortcutAt < 100) return;
   lastRunShortcutAction = action;
   lastRunShortcutAt = now;
 
+  if (action === 'lockApp') {
+    lockArc({ autoPrompt: true });
+    return;
+  }
   if (action === 'toggleSidebar') {
     toggleSidebar();
   } else if (action === 'searchScreen') {
@@ -1223,7 +1261,7 @@ window.arcAPI.onWebviewFullscreen((active) => {
 function syncShortcutsPausedState() {
   const tag = document.activeElement?.tagName;
   const isInput = tag === 'INPUT' || tag === 'TEXTAREA';
-  window.arcAPI.setShortcutsPaused(isInput);
+  window.arcAPI.setShortcutsPaused(isAppLocked || isInput);
 }
 
 document.addEventListener('focusin', syncShortcutsPausedState);
@@ -1233,6 +1271,7 @@ document.addEventListener('focusout', () => {
 });
 
 document.addEventListener('keydown', (e) => {
+  if (isAppLocked) return;
   const tag = document.activeElement?.tagName;
   const isTyping = tag === 'INPUT' || tag === 'TEXTAREA';
   if (isTyping) return;
@@ -1400,8 +1439,139 @@ const SHORTCUT_LABELS = {
   nextSubTab: 'Next Sub-Tab',
   prevSubTab: 'Previous Sub-Tab',
   nextGroup: 'Next Group',
-  prevGroup: 'Previous Group'
+  prevGroup: 'Previous Group',
+  lockApp: 'Lock Arc (Fingerprint)'
 };
+
+function syncSecurityUI() {
+  const enabled = Boolean(state.fingerprintLock);
+  if (els.lockBtn) {
+    els.lockBtn.classList.toggle('hidden', !enabled);
+    els.lockBtn.title = `Lock Arc (${state.shortcuts.lockApp})`;
+  }
+  if (els.lockNowBtn) {
+    els.lockNowBtn.classList.toggle('hidden', !enabled);
+  }
+  if (els.fingerprintLockToggle) {
+    els.fingerprintLockToggle.checked = enabled;
+  }
+}
+
+function renderSecuritySettings() {
+  syncSecurityUI();
+}
+
+function formatHelloFailure(res) {
+  if (!res) return 'Verification failed.';
+  if (res.availability && res.availability !== 'Available') {
+    if (res.availability === 'DeviceNotPresent') return 'No fingerprint / Windows Hello device detected.';
+    if (res.availability === 'NotConfiguredForUser') return 'Set up Windows Hello Fingerprint in Windows Settings first.';
+    return `Windows Hello unavailable (${res.availability}).`;
+  }
+  if (res.result === 'Canceled') return 'Verification canceled. Click Unlock to try again.';
+  if (res.result === 'RetriesExhausted') return 'Too many attempts. Try again.';
+  return res.error || `Verification failed (${res.result || 'Unknown'}).`;
+}
+
+async function attemptFingerprintUnlock() {
+  if (unlockInFlight) return false;
+  unlockInFlight = true;
+  if (els.unlockFingerprintBtn) els.unlockFingerprintBtn.disabled = true;
+  if (els.lockStatusText) els.lockStatusText.textContent = 'Waiting for Windows Hello Fingerprint...';
+  try {
+    const res = await window.arcAPI.verifyFingerprint('Unlock Arc Workspace');
+    if (res?.ok) {
+      isAppLocked = false;
+      if (els.lockOverlay) els.lockOverlay.classList.add('hidden');
+      syncShortcutsPausedState();
+      if (pendingStartupUnlockResolve) {
+        const resolveFn = pendingStartupUnlockResolve;
+        pendingStartupUnlockResolve = null;
+        resolveFn();
+      }
+      return true;
+    }
+    if (els.lockStatusText) els.lockStatusText.textContent = formatHelloFailure(res);
+    return false;
+  } catch (err) {
+    if (els.lockStatusText) els.lockStatusText.textContent = err?.message || 'Fingerprint check failed.';
+    return false;
+  } finally {
+    unlockInFlight = false;
+    if (els.unlockFingerprintBtn) els.unlockFingerprintBtn.disabled = false;
+  }
+}
+
+function lockArc({ autoPrompt = true } = {}) {
+  isAppLocked = true;
+  if (els.lockStatusText) {
+    els.lockStatusText.textContent = 'Verify with Windows Hello Fingerprint to continue.';
+  }
+  if (els.lockOverlay) els.lockOverlay.classList.remove('hidden');
+  syncShortcutsPausedState();
+  if (autoPrompt) {
+    attemptFingerprintUnlock();
+  }
+}
+
+function requireFingerprintUnlockOnStartup() {
+  return new Promise((resolve) => {
+    pendingStartupUnlockResolve = resolve;
+    isAppLocked = true;
+    if (els.lockStatusText) {
+      els.lockStatusText.textContent = 'Verify with Windows Hello Fingerprint to unlock Arc.';
+    }
+    if (els.lockOverlay) els.lockOverlay.classList.remove('hidden');
+    syncShortcutsPausedState();
+    attemptFingerprintUnlock();
+  });
+}
+
+if (els.unlockFingerprintBtn) {
+  els.unlockFingerprintBtn.addEventListener('click', () => {
+    if (isAppLocked) attemptFingerprintUnlock();
+  });
+}
+
+if (els.lockBtn) {
+  els.lockBtn.addEventListener('click', () => lockArc({ autoPrompt: true }));
+}
+
+if (els.lockNowBtn) {
+  els.lockNowBtn.addEventListener('click', () => lockArc({ autoPrompt: true }));
+}
+
+if (els.fingerprintLockToggle) {
+  els.fingerprintLockToggle.addEventListener('change', async () => {
+    const wantEnable = els.fingerprintLockToggle.checked;
+    els.fingerprintLockToggle.disabled = true;
+    if (els.securityStatusMsg) {
+      els.securityStatusMsg.textContent = 'Waiting for Windows Hello verification...';
+    }
+    const res = await window.arcAPI.verifyFingerprint(
+      wantEnable ? 'Enable Fingerprint Lock for Arc' : 'Disable Fingerprint Lock for Arc'
+    );
+    els.fingerprintLockToggle.disabled = false;
+
+    if (res?.ok) {
+      state.fingerprintLock = wantEnable;
+      syncSecurityUI();
+      await persistNow();
+      if (els.securityStatusMsg) {
+        els.securityStatusMsg.textContent = wantEnable
+          ? 'Fingerprint Lock is enabled. Arc will lock on launch.'
+          : 'Fingerprint Lock disabled.';
+      }
+    } else {
+      state.fingerprintLock = !wantEnable;
+      els.fingerprintLockToggle.checked = state.fingerprintLock;
+      syncSecurityUI();
+      if (els.securityStatusMsg) {
+        els.securityStatusMsg.textContent = formatHelloFailure(res);
+      }
+    }
+  });
+}
 
 function syncShortcutUI() {
   if (els.sidebarShortcutPill) {
@@ -1421,6 +1591,9 @@ function syncShortcutUI() {
   }
   if (els.stickyBtn) {
     els.stickyBtn.title = `Toggle Sticky Note (${state.shortcuts.toggleStickyNote})`;
+  }
+  if (els.lockBtn) {
+    els.lockBtn.title = `Lock Arc (${state.shortcuts.lockApp})`;
   }
 }
 

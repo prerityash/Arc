@@ -24,5 +24,7 @@ contextBridge.exposeInMainWorld('arcAPI', {
   toggleAppFullscreen: () => ipcRenderer.invoke('toggle-app-fullscreen'),
   onWebviewFullscreen: (cb) => ipcRenderer.on('webview-fullscreen', (_e, active) => cb(active)),
   onWebviewOpenTab: (cb) => ipcRenderer.on('webview-open-tab', (_e, url) => cb(url)),
-  convertOfficeToPdf: (filePath) => ipcRenderer.invoke('convert-office-to-pdf', filePath)
+  convertOfficeToPdf: (filePath) => ipcRenderer.invoke('convert-office-to-pdf', filePath),
+  checkFingerprintAvailable: () => ipcRenderer.invoke('check-fingerprint-available'),
+  verifyFingerprint: (message) => ipcRenderer.invoke('verify-fingerprint', message)
 });

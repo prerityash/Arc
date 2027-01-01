@@ -29,7 +29,8 @@ const DEFAULT_SHORTCUTS = {
   nextSubTab: 'Shift+ArrowRight',
   prevSubTab: 'Shift+ArrowLeft',
   nextGroup: 'Alt+ArrowDown',
-  prevGroup: 'Alt+ArrowUp'
+  prevGroup: 'Alt+ArrowUp',
+  lockApp: 'Ctrl+Shift+L'
 };
 
 let activeShortcuts = { ...DEFAULT_SHORTCUTS };
@@ -84,6 +85,120 @@ function registerAppShortcuts(win) {
   const menu = Menu.buildFromTemplate([{ label: 'Arc', submenu }]);
   Menu.setApplicationMenu(menu);
   win.setMenuBarVisibility(false);
+}
+
+function runWindowsHelloScript(scriptBody) {
+  return new Promise((resolve) => {
+    const b64 = Buffer.from(scriptBody, 'utf16le').toString('base64');
+    execFile(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-EncodedCommand', b64],
+      { timeout: 60000, windowsHide: true },
+      (err, stdout, stderr) => {
+        if (err && !stdout) {
+          resolve({ ok: false, error: (stderr || err.message || 'Windows Hello failed').trim() });
+          return;
+        }
+        const lines = (stdout || '').trim().split(/\r?\n/);
+        const last = lines[lines.length - 1] || '';
+        try {
+          resolve(JSON.parse(last));
+        } catch {
+          resolve({ ok: false, error: last || (stderr || 'Unexpected Windows Hello output').trim() });
+        }
+      }
+    );
+  });
+}
+
+async function checkWindowsHelloAvailability() {
+  const script = `
+Add-Type -AssemblyName System.Runtime.WindowsRuntime
+$asTaskGeneric = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation\`1' })[0]
+function Await($WinRtTask, $ResultType) {
+  $asTask = $asTaskGeneric.MakeGenericMethod($ResultType)
+  $netTask = $asTask.Invoke($null, @($WinRtTask))
+  $netTask.Wait(-1) | Out-Null
+  return $netTask.Result
+}
+[Windows.Security.Credentials.UI.UserConsentVerifier,Windows.Security.Credentials.UI,ContentType=WindowsRuntime] | Out-Null
+$avail = Await ([Windows.Security.Credentials.UI.UserConsentVerifier]::CheckAvailabilityAsync()) ([Windows.Security.Credentials.UI.UserConsentVerifierAvailability])
+@{ ok = ($avail.ToString() -eq 'Available'); availability = $avail.ToString() } | ConvertTo-Json -Compress
+`;
+  return runWindowsHelloScript(script);
+}
+
+async function verifyWindowsHello(win, message = 'Unlock Arc Workspace') {
+  let hwndStr = '0';
+  if (win && !win.isDestroyed()) {
+    try {
+      if (win.isMinimized()) win.restore();
+      win.show();
+      win.focus();
+      const buf = win.getNativeWindowHandle();
+      hwndStr = (buf.length >= 8 ? buf.readBigUInt64LE(0) : BigInt(buf.readUInt32LE(0))).toString();
+    } catch {}
+  }
+
+  const safeMsg = JSON.stringify(String(message || 'Unlock Arc Workspace'));
+  const script = `
+Add-Type -AssemblyName System.Runtime.WindowsRuntime
+$asTaskGeneric = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation\`1' })[0]
+function Await($WinRtTask, $ResultType) {
+  $asTask = $asTaskGeneric.MakeGenericMethod($ResultType)
+  $netTask = $asTask.Invoke($null, @($WinRtTask))
+  $netTask.Wait(-1) | Out-Null
+  return $netTask.Result
+}
+[Windows.Security.Credentials.UI.UserConsentVerifier,Windows.Security.Credentials.UI,ContentType=WindowsRuntime] | Out-Null
+[Windows.Security.Credentials.UI.UserConsentVerificationResult,Windows.Security.Credentials.UI,ContentType=WindowsRuntime] | Out-Null
+$avail = (Await ([Windows.Security.Credentials.UI.UserConsentVerifier]::CheckAvailabilityAsync()) ([Windows.Security.Credentials.UI.UserConsentVerifierAvailability])).ToString()
+if ($avail -ne 'Available') {
+  @{ ok = $false; availability = $avail; result = $avail } | ConvertTo-Json -Compress
+  exit 0
+}
+$cs = @'
+using System;
+using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.WindowsRuntime;
+
+[ComImport]
+[Guid("39E050C3-4E74-441A-8DC0-B81104DF949C")]
+[InterfaceType(ComInterfaceType.InterfaceIsIInspectable)]
+public interface IUserConsentVerifierInterop {
+    [PreserveSig]
+    int RequestVerificationForWindowAsync(
+        IntPtr appWindow,
+        [MarshalAs(UnmanagedType.HString)] string message,
+        ref Guid riid,
+        [MarshalAs(UnmanagedType.IInspectable)] out object asyncOperation);
+}
+
+public static class ArcHelloAuth {
+    public static object BeginVerify(Type verifierType, IntPtr hwnd, string message, Guid riid) {
+        var factory = (IUserConsentVerifierInterop)WindowsRuntimeMarshal.GetActivationFactory(verifierType);
+        object asyncOp = null;
+        int hr = factory.RequestVerificationForWindowAsync(hwnd, message, ref riid, out asyncOp);
+        Marshal.ThrowExceptionForHR(hr);
+        return asyncOp;
+    }
+}
+'@
+$refs = @([System.Runtime.InteropServices.WindowsRuntime.WindowsRuntimeMarshal].Assembly.Location)
+Add-Type -TypeDefinition $cs -ReferencedAssemblies $refs -ErrorAction Stop
+$msg = ${safeMsg}
+$hwndInt = [Int64]${hwndStr}
+$verifierType = [Windows.Security.Credentials.UI.UserConsentVerifier]
+$asyncOpGuid = ($verifierType.GetMethod('RequestVerificationAsync').ReturnType).GUID
+if ($hwndInt -ne 0) {
+  $op = [ArcHelloAuth]::BeginVerify($verifierType, [IntPtr]::new($hwndInt), $msg, $asyncOpGuid)
+} else {
+  $op = $verifierType::RequestVerificationAsync($msg)
+}
+$res = (Await $op ([Windows.Security.Credentials.UI.UserConsentVerificationResult])).ToString()
+@{ ok = ($res -eq 'Verified'); availability = $avail; result = $res } | ConvertTo-Json -Compress
+`;
+  return runWindowsHelloScript(script);
 }
 
 function getConfigPath() {
@@ -917,6 +1032,11 @@ app.whenReady().then(async () => {
   ipcMain.handle('set-shortcuts-paused', (_event, paused) => {
     shortcutsPaused = Boolean(paused);
     registerAppShortcuts(BrowserWindow.getAllWindows()[0]);
+  });
+  ipcMain.handle('check-fingerprint-available', () => checkWindowsHelloAvailability());
+  ipcMain.handle('verify-fingerprint', (_event, message) => {
+    const win = mainWindow || BrowserWindow.getAllWindows()[0];
+    return verifyWindowsHello(win, message);
   });
   ipcMain.handle('toggle-app-fullscreen', () => {
     const win = mainWindow || BrowserWindow.getAllWindows()[0];

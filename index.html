@@ -64,6 +64,7 @@
         <div id="subtab-bar" class="subtab-bar"></div>
         <button id="tor-circuit-btn" class="signin-btn hidden" title="Shuffle Tor Circuit (New Route)">🔄 New Circuit</button>
         <button id="sticky-btn" class="signin-btn" title="Toggle Sticky Note for this tab">📝 Note</button>
+        <button id="lock-btn" class="signin-btn hidden" title="Lock Arc (Ctrl+Shift+L)">🔒 Lock</button>
         <button id="lens-btn" class="signin-btn" title="Circle to Search (Ctrl+L)">
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#ac92ff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>
@@ -81,6 +82,19 @@
         </div>
         <div id="settings-view" class="settings-view hidden">
           <div class="settings-page">
+            <div class="settings-page-header">
+              <h2>Security</h2>
+              <button type="button" id="lock-now-btn" class="secondary-btn hidden">🔒 Lock Now</button>
+            </div>
+            <div class="shortcuts-list" style="margin-bottom: 28px;">
+              <div class="shortcut-row">
+                <div>
+                  <div>Fingerprint Lock (Windows Hello)</div>
+                  <div id="security-status-msg" class="settings-note" style="margin: 4px 0 0;">Require Windows Hello fingerprint to open and unlock Arc.</div>
+                </div>
+                <input type="checkbox" id="fingerprint-lock-toggle" class="ext-toggle" />
+              </div>
+            </div>
             <div class="settings-page-header">
               <h2>Keyboard Shortcuts</h2>
               <button type="button" id="shortcuts-reset-btn" class="secondary-btn">Reset Defaults</button>
@@ -121,6 +135,31 @@
         <button type="button" id="confirm-cancel-btn" class="secondary-btn">Keep</button>
         <button type="button" id="confirm-delete-btn" class="primary-btn" style="background: var(--danger); color: #fff;">Delete</button>
       </div>
+    </div>
+  </div>
+
+  <!-- Fingerprint Lock Screen Overlay -->
+  <div id="lock-overlay" class="lock-overlay hidden">
+    <div class="lock-card">
+      <div class="lock-logo">
+        <img src="assest/arc%20icon.svg" alt="Arc" width="46" height="46" />
+      </div>
+      <div class="lock-fingerprint-badge">
+        <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="#ac92ff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 10a2 2 0 0 0-2 2c0 1.02-.1 2.51-.26 4"/>
+          <path d="M14 13.12c0 2.38 0 6.38-1 8.88"/>
+          <path d="M17.29 21.02c.12-.6.43-2.3.5-3.02"/>
+          <path d="M2 12a10 10 0 0 1 18-6"/>
+          <path d="M2 16h.01"/>
+          <path d="M21.8 16c.2-2 .131-5.354 0-6"/>
+          <path d="M5 19.5C5.5 18 6 15 6 12a6 6 0 0 1 .34-2"/>
+          <path d="M8.65 22c.21-.66.45-1.32.57-2"/>
+          <path d="M9 6.8a6 6 0 0 1 9 5.2v2"/>
+        </svg>
+      </div>
+      <h2 class="lock-title">Arc is Locked</h2>
+      <p id="lock-status-text" class="lock-subtitle">Verify with Windows Hello Fingerprint to continue.</p>
+      <button id="unlock-fingerprint-btn" class="primary-btn lock-unlock-btn">Unlock with Fingerprint</button>
     </div>
   </div>
 
