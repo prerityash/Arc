@@ -969,7 +969,7 @@ webview.active {
   gap: 6px;
   cursor: move;
   padding: 0 2px 6px 34px;
-  border-bottom: 1px dashed rgba(90, 48, 0, 0.2);
+  border-bottom: 1px dashed var(--note-divider, rgba(90, 48, 0, 0.2));
   font-weight: 700;
   font-size: calc(14px * var(--note-scale, 1));
   color: var(--note-title-color, #5c3100);
@@ -979,24 +979,47 @@ webview.active {
 .sticky-header-actions {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
   flex-shrink: 0;
 }
 
-.sticky-theme-btn,
+.sticky-theme-btn {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(15, 18, 30, 0.62);
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  color: #ffffff;
+  border-radius: 999px;
+  cursor: pointer;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
+  transition: background 0.15s, transform 0.15s;
+}
+
+.sticky-theme-btn svg {
+  pointer-events: none;
+}
+
+.sticky-theme-btn:hover {
+  background: rgba(15, 18, 30, 0.88);
+  transform: scale(1.06);
+}
+
 .sticky-close {
-  background: rgba(255, 255, 255, 0.38);
+  background: var(--note-btn-bg, rgba(255, 255, 255, 0.38));
   border: none;
   color: var(--note-title-color, #5c3100);
   cursor: pointer;
   font-size: 12px;
-  padding: 2px 7px;
+  padding: 3px 8px;
   border-radius: 999px;
 }
 
-.sticky-theme-btn:hover,
 .sticky-close:hover {
-  background: rgba(255, 255, 255, 0.72);
+  background: var(--note-btn-hover, rgba(255, 255, 255, 0.72));
 }
 
 .sticky-tasks-wrap {
@@ -1042,8 +1065,8 @@ webview.active {
   height: 18px;
   border-radius: 50%;
   border: none;
-  background: rgba(255, 255, 255, 0.55);
-  color: #6b3800;
+  background: var(--note-btn-bg, rgba(255, 255, 255, 0.55));
+  color: var(--note-title-color, #6b3800);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1052,7 +1075,7 @@ webview.active {
 }
 
 .sticky-scroll-btn:hover {
-  background: rgba(255, 255, 255, 0.9);
+  background: var(--note-btn-hover, rgba(255, 255, 255, 0.9));
 }
 
 .sticky-scroll-btn.invisible {
@@ -1093,11 +1116,19 @@ webview.active {
   font-weight: 700;
 }
 
+.sticky-task.important .sticky-task-btn {
+  color: #9f1239;
+}
+
+.sticky-task.important .sticky-check {
+  border-color: #e11d48;
+}
+
 .sticky-check {
   width: calc(16px * var(--note-scale, 1));
   height: calc(16px * var(--note-scale, 1));
   border-radius: 50%;
-  border: 2px solid #e08600;
+  border: 2px solid var(--note-check-border, #e08600);
   background: transparent;
   cursor: pointer;
   flex-shrink: 0;
@@ -1118,7 +1149,7 @@ webview.active {
   min-width: 0;
   word-break: break-word;
   line-height: 1.3;
-  color: #3a2307;
+  color: var(--note-text-color, #3a2307);
 }
 
 .sticky-text.done {
@@ -1149,7 +1180,7 @@ webview.active {
   display: flex;
   align-items: center;
   justify-content: center;
-  color: #7c4d12;
+  color: var(--note-icon-color, #7c4d12);
   transition: background 0.15s, color 0.15s;
 }
 
@@ -1186,7 +1217,7 @@ webview.active {
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.14);
   font-family: inherit;
   font-size: calc(13px * var(--note-scale, 1));
-  color: #271a0c;
+  color: var(--note-text-color, #271a0c);
   outline: none;
 }
 
@@ -1194,7 +1225,7 @@ webview.active {
   width: 100%;
   padding: 2px 8px;
   box-shadow: none;
-  background: rgba(255, 243, 214, 0.7);
+  background: var(--note-edit-bg, rgba(255, 243, 214, 0.7));
 }
 
 .sticky-task .sticky-add-input {
@@ -1202,7 +1233,7 @@ webview.active {
 }
 
 .sticky-add-input::placeholder {
-  color: rgba(43, 36, 22, 0.55);
+  color: var(--note-placeholder-color, rgba(43, 36, 22, 0.55));
 }
 
 .shortcuts-list {

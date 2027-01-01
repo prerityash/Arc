@@ -1763,12 +1763,44 @@ const STICKY_THEMES = [
     fold: ['#e07000', '#ffa11f', '#ffe58f']
   },
   {
+    front: 'linear-gradient(145deg, #27273a 0%, #1a1a2e 58%, #111122 100%)',
+    back: 'linear-gradient(145deg, #6366f1 0%, #4338ca 100%)',
+    pill: 'rgba(42, 43, 68, 0.95)',
+    input: 'rgba(38, 39, 62, 0.92)',
+    editBg: 'rgba(24, 25, 42, 0.9)',
+    title: '#e2e8f0',
+    text: '#f1f5f9',
+    placeholder: 'rgba(203, 213, 225, 0.55)',
+    icon: '#94a3b8',
+    checkBorder: '#818cf8',
+    divider: 'rgba(255, 255, 255, 0.16)',
+    btnBg: 'rgba(255, 255, 255, 0.14)',
+    btnHover: 'rgba(255, 255, 255, 0.25)',
+    fold: ['#0f1020', '#2b2d4a', '#4f46e5']
+  },
+  {
     front: 'linear-gradient(145deg, #a7f3d0 0%, #34d399 60%, #10b981 100%)',
     back: 'linear-gradient(145deg, #c4b5fd 0%, #8b5cf6 100%)',
     pill: 'rgba(236, 253, 245, 0.95)',
     input: 'rgba(236, 253, 245, 0.9)',
     title: '#064e3b',
     fold: ['#059669', '#34d399', '#d1fae5']
+  },
+  {
+    front: 'linear-gradient(145deg, #1f2937 0%, #111827 58%, #090d16 100%)',
+    back: 'linear-gradient(145deg, #10b981 0%, #047857 100%)',
+    pill: 'rgba(31, 41, 55, 0.95)',
+    input: 'rgba(31, 41, 55, 0.92)',
+    editBg: 'rgba(17, 24, 39, 0.9)',
+    title: '#d1fae5',
+    text: '#f3f4f6',
+    placeholder: 'rgba(209, 213, 219, 0.55)',
+    icon: '#6ee7b7',
+    checkBorder: '#34d399',
+    divider: 'rgba(167, 243, 208, 0.18)',
+    btnBg: 'rgba(255, 255, 255, 0.14)',
+    btnHover: 'rgba(255, 255, 255, 0.25)',
+    fold: ['#060a10', '#1f2937', '#34d399']
   },
   {
     front: 'linear-gradient(145deg, #fbcfe8 0%, #f472b6 60%, #ec4899 100%)',
@@ -1779,6 +1811,22 @@ const STICKY_THEMES = [
     fold: ['#be185d', '#f472b6', '#fce7f3']
   },
   {
+    front: 'linear-gradient(145deg, #3b1d4a 0%, #271033 58%, #190822 100%)',
+    back: 'linear-gradient(145deg, #ec4899 0%, #be185d 100%)',
+    pill: 'rgba(64, 30, 82, 0.94)',
+    input: 'rgba(58, 26, 74, 0.92)',
+    editBg: 'rgba(36, 14, 48, 0.9)',
+    title: '#fce7f3',
+    text: '#fdf2f8',
+    placeholder: 'rgba(249, 168, 212, 0.55)',
+    icon: '#f9a8d4',
+    checkBorder: '#f472b6',
+    divider: 'rgba(251, 207, 232, 0.18)',
+    btnBg: 'rgba(255, 255, 255, 0.14)',
+    btnHover: 'rgba(255, 255, 255, 0.25)',
+    fold: ['#14061c', '#4a235e', '#f472b6']
+  },
+  {
     front: 'linear-gradient(145deg, #ddd6fe 0%, #a78bfa 60%, #8b5cf6 100%)',
     back: 'linear-gradient(145deg, #67e8f9 0%, #06b6d4 100%)',
     pill: 'rgba(245, 243, 255, 0.95)',
@@ -1787,12 +1835,44 @@ const STICKY_THEMES = [
     fold: ['#6d28d9', '#a78bfa', '#ede9fe']
   },
   {
+    front: 'linear-gradient(145deg, #0f2942 0%, #0a1b2e 58%, #06111f 100%)',
+    back: 'linear-gradient(145deg, #06b6d4 0%, #0369a1 100%)',
+    pill: 'rgba(18, 46, 74, 0.95)',
+    input: 'rgba(16, 41, 66, 0.92)',
+    editBg: 'rgba(10, 25, 44, 0.9)',
+    title: '#cffafe',
+    text: '#ecfeff',
+    placeholder: 'rgba(165, 243, 252, 0.55)',
+    icon: '#67e8f9',
+    checkBorder: '#22d3ee',
+    divider: 'rgba(165, 243, 252, 0.18)',
+    btnBg: 'rgba(255, 255, 255, 0.14)',
+    btnHover: 'rgba(255, 255, 255, 0.25)',
+    fold: ['#040c17', '#14385c', '#22d3ee']
+  },
+  {
     front: 'linear-gradient(145deg, #bae6fd 0%, #38bdf8 60%, #0284c7 100%)',
     back: 'linear-gradient(145deg, #fda4af 0%, #f43f5e 100%)',
     pill: 'rgba(240, 249, 255, 0.95)',
     input: 'rgba(240, 249, 255, 0.9)',
     title: '#0c4a6e',
     fold: ['#0369a1', '#38bdf8', '#e0f2fe']
+  },
+  {
+    front: 'linear-gradient(145deg, #2d241e 0%, #1e1713 58%, #130e0b 100%)',
+    back: 'linear-gradient(145deg, #f59e0b 0%, #b45309 100%)',
+    pill: 'rgba(52, 41, 34, 0.95)',
+    input: 'rgba(46, 36, 30, 0.92)',
+    editBg: 'rgba(26, 20, 16, 0.9)',
+    title: '#fef3c7',
+    text: '#fffbeb',
+    placeholder: 'rgba(253, 230, 138, 0.55)',
+    icon: '#fcd34d',
+    checkBorder: '#fbbf24',
+    divider: 'rgba(253, 230, 138, 0.18)',
+    btnBg: 'rgba(255, 255, 255, 0.14)',
+    btnHover: 'rgba(255, 255, 255, 0.25)',
+    fold: ['#0d0907', '#3a2d24', '#f59e0b']
   },
   {
     front: 'linear-gradient(145deg, #fef08a 0%, #fde047 58%, #eab308 100%)',
@@ -1818,6 +1898,14 @@ function mountStickyNote(tab, opts = {}) {
   note.style.setProperty('--note-pill-bg', theme.pill);
   note.style.setProperty('--note-input-bg', theme.input);
   note.style.setProperty('--note-title-color', theme.title);
+  if (theme.editBg) note.style.setProperty('--note-edit-bg', theme.editBg);
+  if (theme.text) note.style.setProperty('--note-text-color', theme.text);
+  if (theme.placeholder) note.style.setProperty('--note-placeholder-color', theme.placeholder);
+  if (theme.icon) note.style.setProperty('--note-icon-color', theme.icon);
+  if (theme.checkBorder) note.style.setProperty('--note-check-border', theme.checkBorder);
+  if (theme.divider) note.style.setProperty('--note-divider', theme.divider);
+  if (theme.btnBg) note.style.setProperty('--note-btn-bg', theme.btnBg);
+  if (theme.btnHover) note.style.setProperty('--note-btn-hover', theme.btnHover);
   const posX = opts.overridePos ? opts.overridePos.x : noteData.x;
   const posY = opts.overridePos ? opts.overridePos.y : noteData.y;
   note.style.left = `${posX}px`;
@@ -1865,7 +1953,7 @@ function mountStickyNote(tab, opts = {}) {
 
   const themeBtn = document.createElement('button');
   themeBtn.className = 'sticky-theme-btn';
-  themeBtn.textContent = '🎨';
+  themeBtn.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="16 3 21 3 21 8"/><line x1="4" y1="20" x2="21" y2="3"/><polyline points="21 16 21 21 16 21"/><line x1="15" y1="15" x2="21" y2="21"/><line x1="4" y1="4" x2="9" y2="9"/></svg>`;
   themeBtn.title = 'Shuffle sticky note colors';
   themeBtn.addEventListener('click', (e) => {
     e.stopPropagation();
@@ -1901,7 +1989,7 @@ function mountStickyNote(tab, opts = {}) {
   let curX = posX;
   let curY = posY;
   header.addEventListener('mousedown', (e) => {
-    if (e.target === closeBtn || e.target === themeBtn) return;
+    if (e.target.closest('.sticky-theme-btn, .sticky-close')) return;
     dragging = true;
     offsetX = e.clientX - curX;
     offsetY = e.clientY - curY;
