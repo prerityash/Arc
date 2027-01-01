@@ -2026,16 +2026,6 @@ function mountStickyNote(tab, opts = {}) {
     resizeObserver.disconnect();
   });
 
-  const rerenderCurrent = () => {
-    if (opts.multiMode) {
-      // Refresh all pending notes cleanly without closing multi-mode
-      allPendingNotesOpen = false;
-      toggleAllPendingNotes();
-    } else {
-      renderStickyNote(tab);
-    }
-  };
-
   const tasksWrap = document.createElement('div');
   tasksWrap.className = 'sticky-tasks-wrap';
 
@@ -2068,109 +2058,125 @@ function mountStickyNote(tab, opts = {}) {
   scrollRail.appendChild(upBtn);
   scrollRail.appendChild(downBtn);
 
-  for (const task of noteData.tasks) {
-    const row = document.createElement('div');
-    row.className = `sticky-task ${task.important ? 'important' : ''}`;
-    row.draggable = true;
-    row.addEventListener('dragstart', (e) => {
-      e.dataTransfer.setData('application/x-arc-sticky-task', task.id);
-      e.dataTransfer.effectAllowed = 'move';
-    });
-    row.addEventListener('dragover', (e) => {
-      if (e.dataTransfer?.types?.includes('application/x-arc-sticky-task')) {
+  const renderTaskRows = () => {
+    const savedScrollTop = tasksEl.scrollTop;
+    tasksEl.textContent = '';
+
+    for (const task of noteData.tasks) {
+      const row = document.createElement('div');
+      row.className = `sticky-task ${task.important ? 'important' : ''}`;
+      row.draggable = true;
+      row.addEventListener('dragstart', (e) => {
+        e.dataTransfer.setData('application/x-arc-sticky-task', task.id);
+        e.dataTransfer.effectAllowed = 'move';
+      });
+      row.addEventListener('dragover', (e) => {
+        if (e.dataTransfer?.types?.includes('application/x-arc-sticky-task')) {
+          e.preventDefault();
+          e.dataTransfer.dropEffect = 'move';
+        }
+      });
+      row.addEventListener('drop', (e) => {
+        const draggedId = e.dataTransfer.getData('application/x-arc-sticky-task');
+        if (!draggedId || draggedId === task.id) return;
         e.preventDefault();
-        e.dataTransfer.dropEffect = 'move';
-      }
-    });
-    row.addEventListener('drop', (e) => {
-      const draggedId = e.dataTransfer.getData('application/x-arc-sticky-task');
-      if (!draggedId || draggedId === task.id) return;
-      e.preventDefault();
-      e.stopPropagation();
-      const fromIdx = noteData.tasks.findIndex(t => t.id === draggedId);
-      const toIdx = noteData.tasks.findIndex(t => t.id === task.id);
-      if (fromIdx !== -1 && toIdx !== -1) {
-        const [moved] = noteData.tasks.splice(fromIdx, 1);
-        noteData.tasks.splice(toIdx, 0, moved);
+        e.stopPropagation();
+        const fromIdx = noteData.tasks.findIndex(t => t.id === draggedId);
+        const toIdx = noteData.tasks.findIndex(t => t.id === task.id);
+        if (fromIdx !== -1 && toIdx !== -1) {
+          const [moved] = noteData.tasks.splice(fromIdx, 1);
+          noteData.tasks.splice(toIdx, 0, moved);
+          sortStickyTasks(noteData.tasks);
+          persist();
+          renderTaskRows();
+        }
+      });
+
+      const check = document.createElement('button');
+      check.className = `sticky-check ${task.done ? 'done' : ''}`;
+      check.textContent = task.done ? '✓' : '';
+      check.addEventListener('click', () => {
+        task.done = !task.done;
         sortStickyTasks(noteData.tasks);
         persist();
-        rerenderCurrent();
-      }
-    });
-
-    const check = document.createElement('button');
-    check.className = `sticky-check ${task.done ? 'done' : ''}`;
-    check.textContent = task.done ? '✓' : '';
-    check.addEventListener('click', () => {
-      task.done = !task.done;
-      sortStickyTasks(noteData.tasks);
-      persist();
-      rerenderCurrent();
-    });
-
-    const textSpan = document.createElement('span');
-    textSpan.className = `sticky-text ${task.done ? 'done' : ''}`;
-    textSpan.textContent = task.text;
-
-    const actions = document.createElement('div');
-    actions.className = 'sticky-task-actions';
-
-    const starBtn = document.createElement('button');
-    starBtn.className = `sticky-task-btn star ${task.important ? 'active' : ''}`;
-    starBtn.innerHTML = task.important
-      ? '<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.8"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>'
-      : '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>';
-    starBtn.title = 'Mark as important';
-    starBtn.addEventListener('click', () => {
-      task.important = !task.important;
-      sortStickyTasks(noteData.tasks);
-      persist();
-      rerenderCurrent();
-    });
-
-    const editBtn = document.createElement('button');
-    editBtn.className = 'sticky-task-btn edit';
-    editBtn.innerHTML = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>';
-    editBtn.title = 'Edit task';
-    editBtn.addEventListener('click', () => {
-      const input = document.createElement('input');
-      input.type = 'text';
-      input.className = 'sticky-add-input';
-      input.value = task.text;
-      textSpan.replaceWith(input);
-      input.focus();
-      const save = () => {
-        const val = input.value.trim();
-        if (val) task.text = val;
-        persist();
-        rerenderCurrent();
-      };
-      input.addEventListener('blur', save);
-      input.addEventListener('keydown', (ev) => {
-        if (ev.key === 'Enter') save();
-        if (ev.key === 'Escape') rerenderCurrent();
+        renderTaskRows();
       });
-    });
 
-    const delBtn = document.createElement('button');
-    delBtn.className = 'sticky-task-btn del';
-    delBtn.innerHTML = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>';
-    delBtn.title = 'Delete task';
-    delBtn.addEventListener('click', () => {
-      noteData.tasks = noteData.tasks.filter(t => t.id !== task.id);
-      persist();
-      rerenderCurrent();
-    });
+      const textSpan = document.createElement('span');
+      textSpan.className = `sticky-text ${task.done ? 'done' : ''}`;
+      textSpan.textContent = task.text;
 
-    actions.appendChild(starBtn);
-    actions.appendChild(editBtn);
-    actions.appendChild(delBtn);
+      const actions = document.createElement('div');
+      actions.className = 'sticky-task-actions';
 
-    row.appendChild(check);
-    row.appendChild(textSpan);
-    row.appendChild(actions);
-    tasksEl.appendChild(row);
-  }
+      const starBtn = document.createElement('button');
+      starBtn.className = `sticky-task-btn star ${task.important ? 'active' : ''}`;
+      starBtn.innerHTML = task.important
+        ? '<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.8"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>'
+        : '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>';
+      starBtn.title = 'Mark as important';
+      starBtn.addEventListener('click', () => {
+        task.important = !task.important;
+        sortStickyTasks(noteData.tasks);
+        persist();
+        renderTaskRows();
+      });
+
+      const editBtn = document.createElement('button');
+      editBtn.className = 'sticky-task-btn edit';
+      editBtn.innerHTML = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>';
+      editBtn.title = 'Edit task';
+      editBtn.addEventListener('click', () => {
+        const input = document.createElement('input');
+        input.type = 'text';
+        input.className = 'sticky-add-input';
+        input.value = task.text;
+        textSpan.replaceWith(input);
+        input.focus();
+        let finished = false;
+        const save = () => {
+          if (finished) return;
+          finished = true;
+          const val = input.value.trim();
+          if (val) task.text = val;
+          persist();
+          renderTaskRows();
+        };
+        input.addEventListener('blur', save);
+        input.addEventListener('keydown', (ev) => {
+          if (ev.key === 'Enter') save();
+          if (ev.key === 'Escape') {
+            finished = true;
+            renderTaskRows();
+          }
+        });
+      });
+
+      const delBtn = document.createElement('button');
+      delBtn.className = 'sticky-task-btn del';
+      delBtn.innerHTML = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>';
+      delBtn.title = 'Delete task';
+      delBtn.addEventListener('click', () => {
+        noteData.tasks = noteData.tasks.filter(t => t.id !== task.id);
+        persist();
+        renderTaskRows();
+      });
+
+      actions.appendChild(starBtn);
+      actions.appendChild(editBtn);
+      actions.appendChild(delBtn);
+
+      row.appendChild(check);
+      row.appendChild(textSpan);
+      row.appendChild(actions);
+      tasksEl.appendChild(row);
+    }
+
+    tasksEl.scrollTop = savedScrollTop;
+    requestAnimationFrame(syncScrollIndicators);
+  };
+
+  renderTaskRows();
 
   tasksWrap.appendChild(tasksEl);
   tasksWrap.appendChild(scrollRail);
@@ -2240,7 +2246,7 @@ function mountStickyNote(tab, opts = {}) {
     sortStickyTasks(noteData.tasks);
     addInput.value = '';
     persist();
-    rerenderCurrent();
+    renderTaskRows();
   };
   addInput.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') commitNewTask();
