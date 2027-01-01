@@ -23,5 +23,5 @@ contextBridge.exposeInMainWorld('arcAPI', {
   toggleAppFullscreen: () => ipcRenderer.invoke('toggle-app-fullscreen'),
   onWebviewFullscreen: (cb) => ipcRenderer.on('webview-fullscreen', (_e, active) => cb(active)),
   onWebviewOpenTab: (cb) => ipcRenderer.on('webview-open-tab', (_e, url) => cb(url)),
-  convertPptToPdf: (filePath) => ipcRenderer.invoke('convert-ppt-to-pdf', filePath)
+  convertOfficeToPdf: (filePath) => ipcRenderer.invoke('convert-office-to-pdf', filePath)
 });

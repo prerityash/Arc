@@ -223,6 +223,23 @@ document.addEventListener('click', (e) => {
   }
 });
 
+function inferTabIconFromName(name) {
+  const n = (name || '').toLowerCase();
+  if (/\b(github|git)\b/.test(n) || n.includes('github')) return 'github';
+  if (n.includes('gpt') || n.includes('openai')) return 'gpt';
+  if (n.includes('gemini')) return 'gemini';
+  if (n.includes('perplexity')) return 'perplexity';
+  if (/\b(doc|docs|docx|pdf|word|syllabus)\b/.test(n) || n.includes('doc')) return 'document';
+  if (/\b(music|song|songs|spotify|audio)\b/.test(n)) return 'music';
+  if (/\b(paper|book|unit|notes)\b/.test(n)) return 'paper';
+  if (/\b(pen|write|writing|draft|essay)\b/.test(n)) return 'pen';
+  if (/\b(research|lab|science|study)\b/.test(n)) return 'research';
+  if (/\b(code|dev|coding|next|nextjs|react|python|js|ts|app)\b/.test(n)) return 'code';
+  if (/\b(anon|anonymous|private|tor)\b/.test(n)) return 'glasses';
+  if (/\b(work|office|project|workplace)\b/.test(n)) return 'work';
+  return null;
+}
+
 function startInlineRename(ws, nameSpan) {
   const input = document.createElement('input');
   input.type = 'text';
@@ -236,6 +253,10 @@ function startInlineRename(ws, nameSpan) {
     const next = input.value.trim();
     if (next) {
       ws.name = next;
+      const autoIcon = inferTabIconFromName(next);
+      if (autoIcon) {
+        ws.icon = autoIcon;
+      }
       persist();
     }
     renderWorkspaces();
@@ -250,7 +271,7 @@ function startInlineRename(ws, nameSpan) {
 const TAB_ICONS = {
   work: {
     label: 'Work',
-    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="14" x="2" y="7" rx="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/></svg>'
+    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="12" x="3" y="4" rx="2"/><line x1="2" x2="22" y1="20" y2="20"/></svg>'
   },
   music: {
     label: 'Music',
@@ -272,9 +293,9 @@ const TAB_ICONS = {
     label: 'Research',
     svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18h8"/><path d="M3 22h18"/><path d="M14 22a7 7 0 1 0 0-14h-1"/><path d="M9 14h2"/><path d="M9 12a2 2 0 0 1-2-2V6h6v4a2 2 0 0 1-2 2Z"/><path d="M12 6V3a1 1 0 0 0-1-1H9a1 1 0 0 0-1 1v3"/></svg>'
   },
-  game: {
-    label: 'Game',
-    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="6" x2="10" y1="12" y2="12"/><line x1="8" x2="8" y1="10" y2="14"/><line x1="15" x2="15.01" y1="13" y2="13"/><line x1="18" x2="18.01" y1="11" y2="11"/><rect width="20" height="12" x="2" y="6" rx="2"/></svg>'
+  github: {
+    label: 'GitHub',
+    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0 1 12 6.844a9.59 9.59 0 0 1 2.504.337c1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.02 10.02 0 0 0 22 12.017C22 6.484 17.522 2 12 2Z"/></svg>'
   },
   code: {
     label: 'Code',
@@ -1199,13 +1220,11 @@ async function extractDroppedTabs(e) {
       if (!filePath) continue;
       const lower = filePath.toLowerCase();
       let targetUrl = 'file:///' + filePath.replace(/\\/g, '/');
-      if (lower.endsWith('.pptx') || lower.endsWith('.ppt')) {
-        const res = await window.arcAPI.convertPptToPdf(filePath);
+      if (lower.endsWith('.pptx') || lower.endsWith('.ppt') || lower.endsWith('.docx') || lower.endsWith('.doc')) {
+        const res = await window.arcAPI.convertOfficeToPdf(filePath);
         if (res?.ok && res.url) {
           targetUrl = res.url;
         }
-      } else if (lower.endsWith('.docx') || lower.endsWith('.doc')) {
-        targetUrl = 'https://www.office.com/launch/word';
       }
       tabs.push({ id: `tab-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, name, url: targetUrl });
     }

@@ -726,13 +726,15 @@ app.whenReady().then(async () => {
     return next;
   });
 
-  ipcMain.handle('convert-ppt-to-pdf', async (_event, filePath) => {
+  ipcMain.handle('convert-office-to-pdf', async (_event, filePath) => {
     try {
+      const ext = path.extname(filePath).toLowerCase();
+      const isWord = ext === '.doc' || ext === '.docx';
       const stat = fs.statSync(filePath);
       const outDir = path.join(app.getPath('userData'), 'converted-pdfs');
       fs.mkdirSync(outDir, { recursive: true });
       const hash = crypto.createHash('md5').update(`${filePath}:${stat.mtimeMs}`).digest('hex').slice(0, 10);
-      const base = path.basename(filePath, path.extname(filePath)).replace(/[^a-zA-Z0-9_-]/g, '_');
+      const base = path.basename(filePath, ext).replace(/[^a-zA-Z0-9_-]/g, '_');
       const pdfPath = path.join(outDir, `${base}-${hash}.pdf`);
 
       if (fs.existsSync(pdfPath)) {
@@ -741,18 +743,33 @@ app.whenReady().then(async () => {
 
       const srcEsc = filePath.replace(/'/g, "''");
       const dstEsc = pdfPath.replace(/'/g, "''");
-      const psScript = [
-        "$ErrorActionPreference = 'Stop'",
-        "$ppt = New-Object -ComObject PowerPoint.Application",
-        "$pres = $null",
-        "try {",
-        `  $pres = $ppt.Presentations.Open('${srcEsc}', $true, $false, $false)`,
-        `  $pres.SaveAs('${dstEsc}', 32)`,
-        "} finally {",
-        "  if ($pres -ne $null) { $pres.Close() }",
-        "  $ppt.Quit()",
-        "}"
-      ].join('; ');
+      const psScript = isWord
+        ? [
+            "$ErrorActionPreference = 'Stop'",
+            "$word = New-Object -ComObject Word.Application",
+            "$word.Visible = $false",
+            "$word.DisplayAlerts = 0",
+            "$doc = $null",
+            "try {",
+            `  $doc = $word.Documents.Open('${srcEsc}', $false, $true)`,
+            `  $doc.SaveAs2([ref]'${dstEsc}', [ref]17)`,
+            "} finally {",
+            "  if ($doc -ne $null) { $doc.Close($false) }",
+            "  $word.Quit()",
+            "}"
+          ].join('; ')
+        : [
+            "$ErrorActionPreference = 'Stop'",
+            "$ppt = New-Object -ComObject PowerPoint.Application",
+            "$pres = $null",
+            "try {",
+            `  $pres = $ppt.Presentations.Open('${srcEsc}', $true, $false, $false)`,
+            `  $pres.SaveAs('${dstEsc}', 32)`,
+            "} finally {",
+            "  if ($pres -ne $null) { $pres.Close() }",
+            "  $ppt.Quit()",
+            "}"
+          ].join('; ');
 
       await new Promise((resolve, reject) => {
         execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', psScript], { timeout: 60000 }, (err) => {
