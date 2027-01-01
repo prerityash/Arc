@@ -1753,13 +1753,71 @@ function renderStickyNote(tab) {
   mountStickyNote(tab, { title: 'Notes' });
 }
 
+const STICKY_THEMES = [
+  {
+    front: 'linear-gradient(145deg, #ffd452 0%, #ffb429 58%, #ff9814 100%)',
+    back: 'linear-gradient(145deg, #5eb6ff 0%, #2f89f0 100%)',
+    pill: 'rgba(255, 255, 255, 0.95)',
+    input: 'rgba(255, 255, 255, 0.9)',
+    title: '#5c3100',
+    fold: ['#e07000', '#ffa11f', '#ffe58f']
+  },
+  {
+    front: 'linear-gradient(145deg, #a7f3d0 0%, #34d399 60%, #10b981 100%)',
+    back: 'linear-gradient(145deg, #c4b5fd 0%, #8b5cf6 100%)',
+    pill: 'rgba(236, 253, 245, 0.95)',
+    input: 'rgba(236, 253, 245, 0.9)',
+    title: '#064e3b',
+    fold: ['#059669', '#34d399', '#d1fae5']
+  },
+  {
+    front: 'linear-gradient(145deg, #fbcfe8 0%, #f472b6 60%, #ec4899 100%)',
+    back: 'linear-gradient(145deg, #fde68a 0%, #f59e0b 100%)',
+    pill: 'rgba(253, 242, 248, 0.95)',
+    input: 'rgba(253, 242, 248, 0.9)',
+    title: '#831843',
+    fold: ['#be185d', '#f472b6', '#fce7f3']
+  },
+  {
+    front: 'linear-gradient(145deg, #ddd6fe 0%, #a78bfa 60%, #8b5cf6 100%)',
+    back: 'linear-gradient(145deg, #67e8f9 0%, #06b6d4 100%)',
+    pill: 'rgba(245, 243, 255, 0.95)',
+    input: 'rgba(245, 243, 255, 0.9)',
+    title: '#3b0764',
+    fold: ['#6d28d9', '#a78bfa', '#ede9fe']
+  },
+  {
+    front: 'linear-gradient(145deg, #bae6fd 0%, #38bdf8 60%, #0284c7 100%)',
+    back: 'linear-gradient(145deg, #fda4af 0%, #f43f5e 100%)',
+    pill: 'rgba(240, 249, 255, 0.95)',
+    input: 'rgba(240, 249, 255, 0.9)',
+    title: '#0c4a6e',
+    fold: ['#0369a1', '#38bdf8', '#e0f2fe']
+  },
+  {
+    front: 'linear-gradient(145deg, #fef08a 0%, #fde047 58%, #eab308 100%)',
+    back: 'linear-gradient(145deg, #5eead4 0%, #14b8a6 100%)',
+    pill: 'rgba(254, 252, 232, 0.95)',
+    input: 'rgba(254, 252, 232, 0.9)',
+    title: '#713f12',
+    fold: ['#ca8a04', '#facc15', '#fef9c3']
+  }
+];
+
 function mountStickyNote(tab, opts = {}) {
   const noteData = tab.stickyNote;
   if (!noteData) return;
   if (!Array.isArray(noteData.tasks)) noteData.tasks = [];
 
+  const theme = STICKY_THEMES[(noteData.themeIndex || 0) % STICKY_THEMES.length];
+
   const note = document.createElement('div');
   note.className = 'sticky-note';
+  note.style.setProperty('--note-front-bg', theme.front);
+  note.style.setProperty('--note-back-bg', theme.back);
+  note.style.setProperty('--note-pill-bg', theme.pill);
+  note.style.setProperty('--note-input-bg', theme.input);
+  note.style.setProperty('--note-title-color', theme.title);
   const posX = opts.overridePos ? opts.overridePos.x : noteData.x;
   const posY = opts.overridePos ? opts.overridePos.y : noteData.y;
   note.style.left = `${posX}px`;
@@ -1801,6 +1859,26 @@ function mountStickyNote(tab, opts = {}) {
   titleSpan.style.textOverflow = 'ellipsis';
   titleSpan.style.whiteSpace = 'nowrap';
   header.appendChild(titleSpan);
+
+  const headerActions = document.createElement('div');
+  headerActions.className = 'sticky-header-actions';
+
+  const themeBtn = document.createElement('button');
+  themeBtn.className = 'sticky-theme-btn';
+  themeBtn.textContent = '🎨';
+  themeBtn.title = 'Shuffle sticky note colors';
+  themeBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    noteData.themeIndex = ((noteData.themeIndex || 0) + 1) % STICKY_THEMES.length;
+    persist();
+    if (opts.multiMode) {
+      allPendingNotesOpen = false;
+      toggleAllPendingNotes();
+    } else {
+      renderStickyNote(tab);
+    }
+  });
+
   const closeBtn = document.createElement('button');
   closeBtn.className = 'sticky-close';
   closeBtn.textContent = '✕';
@@ -1812,7 +1890,9 @@ function mountStickyNote(tab, opts = {}) {
     note.remove();
     if (opts.onClose) opts.onClose();
   });
-  header.appendChild(closeBtn);
+  headerActions.appendChild(themeBtn);
+  headerActions.appendChild(closeBtn);
+  header.appendChild(headerActions);
 
   // Draggable header
   let dragging = false;
@@ -1821,7 +1901,7 @@ function mountStickyNote(tab, opts = {}) {
   let curX = posX;
   let curY = posY;
   header.addEventListener('mousedown', (e) => {
-    if (e.target === closeBtn) return;
+    if (e.target === closeBtn || e.target === themeBtn) return;
     dragging = true;
     offsetX = e.clientX - curX;
     offsetY = e.clientY - curY;
@@ -1896,6 +1976,31 @@ function mountStickyNote(tab, opts = {}) {
   for (const task of noteData.tasks) {
     const row = document.createElement('div');
     row.className = `sticky-task ${task.important ? 'important' : ''}`;
+    row.draggable = true;
+    row.addEventListener('dragstart', (e) => {
+      e.dataTransfer.setData('application/x-arc-sticky-task', task.id);
+      e.dataTransfer.effectAllowed = 'move';
+    });
+    row.addEventListener('dragover', (e) => {
+      if (e.dataTransfer?.types?.includes('application/x-arc-sticky-task')) {
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'move';
+      }
+    });
+    row.addEventListener('drop', (e) => {
+      const draggedId = e.dataTransfer.getData('application/x-arc-sticky-task');
+      if (!draggedId || draggedId === task.id) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const fromIdx = noteData.tasks.findIndex(t => t.id === draggedId);
+      const toIdx = noteData.tasks.findIndex(t => t.id === task.id);
+      if (fromIdx !== -1 && toIdx !== -1) {
+        const [moved] = noteData.tasks.splice(fromIdx, 1);
+        noteData.tasks.splice(toIdx, 0, moved);
+        persist();
+        rerenderCurrent();
+      }
+    });
 
     const check = document.createElement('button');
     check.className = `sticky-check ${task.done ? 'done' : ''}`;
@@ -1972,19 +2077,19 @@ function mountStickyNote(tab, opts = {}) {
   tasksWrap.appendChild(tasksEl);
   tasksWrap.appendChild(scrollRail);
 
+  const gradId = `stickyFoldGrad-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
   const foldSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   foldSvg.setAttribute('class', 'sticky-fold-svg');
   foldSvg.setAttribute('viewBox', '0 0 78 64');
   foldSvg.innerHTML = `
     <defs>
-      <linearGradient id="stickyOrangeFoldGrad" x1="1" y1="1" x2="0" y2="0">
-        <stop offset="0%" stop-color="#e07000"/>
-        <stop offset="45%" stop-color="#ffa11f"/>
-        <stop offset="85%" stop-color="#ffc94d"/>
-        <stop offset="100%" stop-color="#ffe58f"/>
+      <linearGradient id="${gradId}" x1="1" y1="1" x2="0" y2="0">
+        <stop offset="0%" stop-color="${theme.fold[0]}"/>
+        <stop offset="55%" stop-color="${theme.fold[1]}"/>
+        <stop offset="100%" stop-color="${theme.fold[2]}"/>
       </linearGradient>
     </defs>
-    <path d="M 78 8 C 62 28, 38 48, 10 64 C 24 46, 22 26, 27 16 C 31 9, 41 9, 78 8 Z" fill="url(#stickyOrangeFoldGrad)"/>
+    <path d="M 78 8 C 62 28, 38 48, 10 64 C 24 46, 22 26, 27 16 C 31 9, 41 9, 78 8 Z" fill="url(#${gradId})"/>
   `;
 
   const backing = document.createElement('div');

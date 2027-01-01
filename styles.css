@@ -170,8 +170,9 @@ body {
 }
 
 .workspace-item.active {
-  background: var(--bg-active);
-  border-color: var(--border-active);
+  background: #3a2d5c;
+  border-color: #8b6fe6;
+  box-shadow: inset 3px 0 0 var(--accent);
 }
 
 .workspace-icon {
@@ -548,9 +549,10 @@ body.app-fullscreen webview.active {
 }
 
 .subtab.active {
-  background: var(--bg-active);
-  color: var(--text-primary);
-  border-color: var(--border);
+  background: #352952;
+  color: #ffffff;
+  border-color: #7c5fd9;
+  font-weight: 600;
 }
 
 .subtab-close {
@@ -908,7 +910,7 @@ webview.active {
   position: absolute;
   inset: 18px 6px 6px 14px;
   border-radius: 16px;
-  background: linear-gradient(145deg, #5eb6ff 0%, #2f89f0 100%);
+  background: var(--note-back-bg, linear-gradient(145deg, #5eb6ff 0%, #2f89f0 100%));
   transform: rotate(3deg);
   z-index: 0;
   pointer-events: none;
@@ -944,7 +946,7 @@ webview.active {
   flex-direction: column;
   gap: 8px;
   padding: 18px 14px 18px 14px;
-  background: linear-gradient(145deg, #ffd452 0%, #ffb429 58%, #ff9814 100%);
+  background: var(--note-front-bg, linear-gradient(145deg, #ffd452 0%, #ffb429 58%, #ff9814 100%));
   border-radius: 14px 14px 56px 14px;
   clip-path: polygon(0 0, 100% 0, 100% calc(100% - 56px), calc(100% - 68px) 100%, 0 100%);
 }
@@ -964,27 +966,37 @@ webview.active {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 6px;
   cursor: move;
   padding: 0 2px 6px 34px;
   border-bottom: 1px dashed rgba(90, 48, 0, 0.2);
   font-weight: 700;
   font-size: calc(14px * var(--note-scale, 1));
-  color: #5c3100;
+  color: var(--note-title-color, #5c3100);
   user-select: none;
 }
 
+.sticky-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.sticky-theme-btn,
 .sticky-close {
-  background: rgba(255, 255, 255, 0.35);
+  background: rgba(255, 255, 255, 0.38);
   border: none;
-  color: #5c3100;
+  color: var(--note-title-color, #5c3100);
   cursor: pointer;
   font-size: 12px;
   padding: 2px 7px;
   border-radius: 999px;
 }
 
+.sticky-theme-btn:hover,
 .sticky-close:hover {
-  background: rgba(255, 255, 255, 0.65);
+  background: rgba(255, 255, 255, 0.72);
 }
 
 .sticky-tasks-wrap {
@@ -1055,18 +1067,30 @@ webview.active {
   font-size: calc(13px * var(--note-scale, 1));
   padding: 6px 10px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.95);
-  box-shadow: 0 2px 6px rgba(173, 88, 0, 0.16);
-  transition: transform 0.12s, background 0.15s;
+  background: var(--note-pill-bg, rgba(255, 255, 255, 0.95));
+  border: 1px solid transparent;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.14);
+  cursor: grab;
+  transition: transform 0.12s, background 0.15s, border-color 0.15s;
+}
+
+.sticky-task:active {
+  cursor: grabbing;
 }
 
 .sticky-task:hover {
-  background: #ffffff;
+  filter: brightness(1.03);
 }
 
 .sticky-task.important {
-  background: #fff1f2;
-  box-shadow: 0 2px 6px rgba(220, 38, 38, 0.22);
+  background: linear-gradient(135deg, #ffe4e6 0%, #fecdd3 100%);
+  border-color: #f43f5e;
+  box-shadow: 0 3px 8px rgba(244, 63, 94, 0.28);
+}
+
+.sticky-task.important .sticky-text {
+  color: #881337;
+  font-weight: 700;
 }
 
 .sticky-check {
@@ -1155,14 +1179,14 @@ webview.active {
   min-width: 0;
   flex-shrink: 0;
   box-sizing: border-box;
-  background: rgba(255, 255, 255, 0.9);
+  background: var(--note-input-bg, rgba(255, 255, 255, 0.9));
   border: none;
   border-radius: 999px;
   padding: 7px 36px 7px 14px;
-  box-shadow: 0 2px 6px rgba(173, 88, 0, 0.16);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.14);
   font-family: inherit;
   font-size: calc(13px * var(--note-scale, 1));
-  color: #3a2307;
+  color: #271a0c;
   outline: none;
 }
 
