@@ -262,8 +262,8 @@ function inferTabIconFromName(name) {
   if (n.includes('perplexity')) return 'perplexity';
   if (/\b(doc|docs|docx|pdf|word|syllabus)\b/.test(n) || n.includes('doc')) return 'document';
   if (/\b(music|song|songs|spotify|audio)\b/.test(n)) return 'music';
+  if (/\b(fun|youtube|yt|movie|movies|film|films|video|videos|chill|game|games|gaming|anime|netflix|prime|hotstar|stream|streaming|reel|reels|meme|memes|comedy|entertainment|party|vibe|vibes)\b/.test(n) || n.includes('youtube') || n.includes('movie')) return 'fun';
   if (/\b(paper|book|unit|notes)\b/.test(n)) return 'paper';
-  if (/\b(pen|write|writing|draft|essay)\b/.test(n)) return 'pen';
   if (/\b(research|lab|science|study)\b/.test(n)) return 'research';
   if (/\b(code|dev|coding|next|nextjs|react|python|js|ts|app)\b/.test(n)) return 'code';
   if (/\b(anon|anonymous|private|tor)\b/.test(n)) return 'glasses';
@@ -316,9 +316,9 @@ const TAB_ICONS = {
     label: 'Paper',
     svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></svg>'
   },
-  pen: {
-    label: 'Pen',
-    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>'
+  fun: {
+    label: 'Fun',
+    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M18 13a6 6 0 0 1-6 5 6 6 0 0 1-6-5h12Z"/><line x1="9" x2="9.01" y1="9" y2="9"/><line x1="15" x2="15.01" y1="9" y2="9"/></svg>'
   },
   research: {
     label: 'Research',
@@ -352,7 +352,8 @@ const TAB_ICONS = {
 
 function getTabIconSvg(iconKey, isEphemeral = false) {
   if (!iconKey && isEphemeral) return TAB_ICONS.glasses.svg;
-  return (TAB_ICONS[iconKey] || TAB_ICONS.work).svg;
+  const resolvedKey = iconKey === 'pen' ? 'fun' : iconKey;
+  return (TAB_ICONS[resolvedKey] || TAB_ICONS.work).svg;
 }
 
 function getDefaultGroupName() {
