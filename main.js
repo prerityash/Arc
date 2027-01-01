@@ -20,6 +20,7 @@ const DEFAULT_SHORTCUTS = {
   searchScreen: 'Ctrl+L',
   openSettings: 'Ctrl+S',
   toggleStickyNote: 'Ctrl+M',
+  toggleAllNotes: 'Ctrl+Shift+M',
   toggleFullscreen: 'Ctrl+Shift+F',
   nextTab: 'Shift+ArrowDown',
   prevTab: 'Shift+ArrowUp',

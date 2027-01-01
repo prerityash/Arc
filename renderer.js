@@ -4,6 +4,7 @@ const DEFAULT_SHORTCUTS = {
   searchScreen: 'Ctrl+L',
   openSettings: 'Ctrl+S',
   toggleStickyNote: 'Ctrl+M',
+  toggleAllNotes: 'Ctrl+Shift+M',
   toggleFullscreen: 'Ctrl+Shift+F',
   nextTab: 'Shift+ArrowDown',
   prevTab: 'Shift+ArrowUp',
@@ -711,6 +712,8 @@ function runShortcutAction(action) {
     openSignInTab('Settings', 'arc://settings', 'arc://settings');
   } else if (action === 'toggleStickyNote') {
     toggleActiveStickyNote();
+  } else if (action === 'toggleAllNotes') {
+    toggleAllPendingNotes();
   } else if (action === 'toggleFullscreen') {
     window.arcAPI.toggleAppFullscreen();
   } else if (action === 'nextSubTab' || action === 'prevSubTab') {
@@ -932,6 +935,7 @@ const SHORTCUT_LABELS = {
   searchScreen: 'Search Screen (Lens)',
   openSettings: 'Open Settings',
   toggleStickyNote: 'Toggle Sticky Note',
+  toggleAllNotes: 'All Pending Notes',
   toggleFullscreen: 'Toggle Full Screen',
   nextTab: 'Next Tab',
   prevTab: 'Previous Tab',
@@ -1684,27 +1688,82 @@ function attachSelectionMenu(wv) {
   });
 }
 
-let stickyCleanup = null;
+let stickyCleanups = [];
+let allPendingNotesOpen = false;
+
+function clearAllStickyNotesDom() {
+  for (const fn of stickyCleanups) {
+    try { fn(); } catch {}
+  }
+  stickyCleanups = [];
+  document.querySelectorAll('.sticky-note').forEach(el => el.remove());
+}
+
+function toggleAllPendingNotes() {
+  allPendingNotesOpen = !allPendingNotesOpen;
+  if (!allPendingNotesOpen) {
+    const activeWs = state.workspaces.find(w => w.id === state.activeWorkspaceId);
+    const activeTab = activeWs?.tabs.find(t => t.id === state.activeTabId) || null;
+    renderStickyNote(activeTab);
+    return;
+  }
+
+  const pendingEntries = [];
+  for (const ws of state.workspaces) {
+    for (const tab of ws.tabs) {
+      if ((tab.stickyNote?.tasks || []).some(t => !t.done)) {
+        pendingEntries.push({ ws, tab });
+      }
+    }
+  }
+
+  if (pendingEntries.length === 0) {
+    allPendingNotesOpen = false;
+    return;
+  }
+
+  clearAllStickyNotesDom();
+  const cols = Math.max(1, Math.floor((window.innerWidth - 260) / 315));
+  pendingEntries.forEach(({ ws, tab }, idx) => {
+    const col = idx % cols;
+    const row = Math.floor(idx / cols);
+    const x = Math.min(window.innerWidth - 310, 260 + col * 315);
+    const y = Math.min(window.innerHeight - 260, 64 + row * 295);
+    mountStickyNote(tab, {
+      title: `${ws.name} · ${tab.name}`,
+      overridePos: { x, y },
+      multiMode: true,
+      onClose: () => {
+        if (document.querySelectorAll('.sticky-note').length === 0) {
+          allPendingNotesOpen = false;
+        }
+      }
+    });
+  });
+}
 
 function renderStickyNote(tab) {
-  if (stickyCleanup) {
-    stickyCleanup();
-    stickyCleanup = null;
-  }
-  const existing = document.querySelector('.sticky-note');
-  if (existing) existing.remove();
+  if (allPendingNotesOpen) return;
+  clearAllStickyNotesDom();
 
   if (!tab || !tab.stickyNote || !tab.stickyNote.visible) {
     syncShortcutsPausedState();
     return;
   }
+  mountStickyNote(tab, { title: 'Notes' });
+}
+
+function mountStickyNote(tab, opts = {}) {
   const noteData = tab.stickyNote;
+  if (!noteData) return;
   if (!Array.isArray(noteData.tasks)) noteData.tasks = [];
 
   const note = document.createElement('div');
   note.className = 'sticky-note';
-  note.style.left = `${noteData.x}px`;
-  note.style.top = `${noteData.y}px`;
+  const posX = opts.overridePos ? opts.overridePos.x : noteData.x;
+  const posY = opts.overridePos ? opts.overridePos.y : noteData.y;
+  note.style.left = `${posX}px`;
+  note.style.top = `${posY}px`;
   if (noteData.width) note.style.width = `${noteData.width}px`;
   if (noteData.height) note.style.height = `${noteData.height}px`;
 
@@ -1736,14 +1795,22 @@ function renderStickyNote(tab) {
 
   const header = document.createElement('div');
   header.className = 'sticky-header';
-  header.innerHTML = `<span>Notes</span>`;
+  const titleSpan = document.createElement('span');
+  titleSpan.textContent = opts.title || 'Notes';
+  titleSpan.style.overflow = 'hidden';
+  titleSpan.style.textOverflow = 'ellipsis';
+  titleSpan.style.whiteSpace = 'nowrap';
+  header.appendChild(titleSpan);
   const closeBtn = document.createElement('button');
   closeBtn.className = 'sticky-close';
   closeBtn.textContent = '✕';
   closeBtn.addEventListener('click', () => {
-    noteData.visible = false;
-    persist();
+    if (!opts.multiMode) {
+      noteData.visible = false;
+      persist();
+    }
     note.remove();
+    if (opts.onClose) opts.onClose();
   });
   header.appendChild(closeBtn);
 
@@ -1751,19 +1818,25 @@ function renderStickyNote(tab) {
   let dragging = false;
   let offsetX = 0;
   let offsetY = 0;
+  let curX = posX;
+  let curY = posY;
   header.addEventListener('mousedown', (e) => {
     if (e.target === closeBtn) return;
     dragging = true;
-    offsetX = e.clientX - noteData.x;
-    offsetY = e.clientY - noteData.y;
+    offsetX = e.clientX - curX;
+    offsetY = e.clientY - curY;
     e.preventDefault();
   });
   const onMove = (e) => {
     if (!dragging) return;
-    noteData.x = Math.max(8, Math.min(window.innerWidth - 280, e.clientX - offsetX));
-    noteData.y = Math.max(50, Math.min(window.innerHeight - 100, e.clientY - offsetY));
-    note.style.left = `${noteData.x}px`;
-    note.style.top = `${noteData.y}px`;
+    curX = Math.max(8, Math.min(window.innerWidth - 280, e.clientX - offsetX));
+    curY = Math.max(50, Math.min(window.innerHeight - 100, e.clientY - offsetY));
+    if (!opts.multiMode) {
+      noteData.x = curX;
+      noteData.y = curY;
+    }
+    note.style.left = `${curX}px`;
+    note.style.top = `${curY}px`;
   };
   const onUp = () => {
     if (!dragging) return;
@@ -1772,10 +1845,20 @@ function renderStickyNote(tab) {
   };
   window.addEventListener('mousemove', onMove);
   window.addEventListener('mouseup', onUp);
-  stickyCleanup = () => {
+  stickyCleanups.push(() => {
     window.removeEventListener('mousemove', onMove);
     window.removeEventListener('mouseup', onUp);
     resizeObserver.disconnect();
+  });
+
+  const rerenderCurrent = () => {
+    if (opts.multiMode) {
+      // Refresh all pending notes cleanly without closing multi-mode
+      allPendingNotesOpen = false;
+      toggleAllPendingNotes();
+    } else {
+      renderStickyNote(tab);
+    }
   };
 
   const tasksWrap = document.createElement('div');
@@ -1820,7 +1903,7 @@ function renderStickyNote(tab) {
     check.addEventListener('click', () => {
       task.done = !task.done;
       persist();
-      renderStickyNote(tab);
+      rerenderCurrent();
     });
 
     const textSpan = document.createElement('span');
@@ -1839,7 +1922,7 @@ function renderStickyNote(tab) {
     starBtn.addEventListener('click', () => {
       task.important = !task.important;
       persist();
-      renderStickyNote(tab);
+      rerenderCurrent();
     });
 
     const editBtn = document.createElement('button');
@@ -1857,12 +1940,12 @@ function renderStickyNote(tab) {
         const val = input.value.trim();
         if (val) task.text = val;
         persist();
-        renderStickyNote(tab);
+        rerenderCurrent();
       };
       input.addEventListener('blur', save);
       input.addEventListener('keydown', (ev) => {
         if (ev.key === 'Enter') save();
-        if (ev.key === 'Escape') renderStickyNote(tab);
+        if (ev.key === 'Escape') rerenderCurrent();
       });
     });
 
@@ -1873,7 +1956,7 @@ function renderStickyNote(tab) {
     delBtn.addEventListener('click', () => {
       noteData.tasks = noteData.tasks.filter(t => t.id !== task.id);
       persist();
-      renderStickyNote(tab);
+      rerenderCurrent();
     });
 
     actions.appendChild(starBtn);
@@ -1953,7 +2036,7 @@ function renderStickyNote(tab) {
     noteData.tasks.push({ id: `st-${Date.now()}`, text: val, done: false, important: false });
     addInput.value = '';
     persist();
-    renderStickyNote(tab);
+    rerenderCurrent();
   };
   addInput.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') commitNewTask();
