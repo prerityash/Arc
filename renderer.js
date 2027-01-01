@@ -46,7 +46,12 @@ const els = {
   lensBtn: document.getElementById('lens-btn'),
   modalOverlay: document.getElementById('modal-overlay'),
   modalCloseBtn: document.getElementById('modal-close-btn'),
-  profileCardsGrid: document.getElementById('profile-cards-grid')
+  profileCardsGrid: document.getElementById('profile-cards-grid'),
+  confirmOverlay: document.getElementById('confirm-overlay'),
+  confirmMessage: document.getElementById('confirm-message'),
+  confirmCloseBtn: document.getElementById('confirm-close-btn'),
+  confirmCancelBtn: document.getElementById('confirm-cancel-btn'),
+  confirmDeleteBtn: document.getElementById('confirm-delete-btn')
 };
 
 function activateWorkspace(ws) {
@@ -443,9 +448,48 @@ function renderWorkspaces() {
   els.workspaceList.appendChild(emptyAdd);
 }
 
-function removeWorkspace(wsId) {
+function hasPendingStickyNotes(tabs) {
+  return (tabs || []).some(t => (t.stickyNote?.tasks || []).some(task => !task.done));
+}
+
+function askDeleteConfirmation(message) {
+  return new Promise((resolve) => {
+    if (!els.confirmOverlay) {
+      resolve(true);
+      return;
+    }
+    els.confirmMessage.textContent = message;
+    els.confirmOverlay.classList.remove('hidden');
+
+    const cleanup = (result) => {
+      els.confirmOverlay.classList.add('hidden');
+      els.confirmDeleteBtn.removeEventListener('click', onConfirm);
+      els.confirmCancelBtn.removeEventListener('click', onCancel);
+      els.confirmCloseBtn.removeEventListener('click', onCancel);
+      els.confirmOverlay.removeEventListener('click', onOverlay);
+      resolve(result);
+    };
+    const onConfirm = () => cleanup(true);
+    const onCancel = () => cleanup(false);
+    const onOverlay = (e) => { if (e.target === els.confirmOverlay) onCancel(); };
+
+    els.confirmDeleteBtn.addEventListener('click', onConfirm);
+    els.confirmCancelBtn.addEventListener('click', onCancel);
+    els.confirmCloseBtn.addEventListener('click', onCancel);
+    els.confirmOverlay.addEventListener('click', onOverlay);
+  });
+}
+
+async function removeWorkspace(wsId) {
   const ws = state.workspaces.find(w => w.id === wsId);
   if (!ws) return;
+
+  if (hasPendingStickyNotes(ws.tabs)) {
+    const ok = await askDeleteConfirmation(
+      `"${ws.name}" still has incomplete tasks in its sticky notes. Delete anyway?`
+    );
+    if (!ok) return;
+  }
 
   // Remove any webviews belonging to this workspace's tabs
   for (const tab of ws.tabs) {
@@ -583,9 +627,19 @@ function renderWebviews() {
   renderStickyNote(activeTab);
 }
 
-function removeTab(wsId, tabId) {
+async function removeTab(wsId, tabId) {
   const ws = state.workspaces.find(w => w.id === wsId);
   if (!ws) return;
+  const targetTab = ws.tabs.find(t => t.id === tabId);
+  if (!targetTab) return;
+
+  if (hasPendingStickyNotes([targetTab])) {
+    const ok = await askDeleteConfirmation(
+      `"${targetTab.name}" still has incomplete tasks in its sticky note. Delete anyway?`
+    );
+    if (!ok) return;
+  }
+
   ws.tabs = ws.tabs.filter(t => t.id !== tabId);
 
   const wv = els.webviewContainer.querySelector(`webview[data-tab-id="${tabId}"]`);

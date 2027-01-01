@@ -109,6 +109,21 @@
     </div>
   </div>
 
+  <!-- Confirm Delete Modal (Incomplete Sticky Notes Guard) -->
+  <div id="confirm-overlay" class="modal-overlay hidden">
+    <div class="modal">
+      <div class="modal-header">
+        <h3>Unfinished Sticky Notes</h3>
+        <button id="confirm-close-btn" class="icon-btn">✕</button>
+      </div>
+      <p id="confirm-message" class="settings-note" style="font-size: 13px; color: var(--text-primary); margin-bottom: 18px;"></p>
+      <div class="modal-actions">
+        <button type="button" id="confirm-cancel-btn" class="secondary-btn">Keep</button>
+        <button type="button" id="confirm-delete-btn" class="primary-btn" style="background: var(--danger); color: #fff;">Delete</button>
+      </div>
+    </div>
+  </div>
+
   <script src="renderer.js"></script>
 </body>
 </html>
